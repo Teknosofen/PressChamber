@@ -61,14 +61,16 @@
   WIRE FORMAT: protocol 2 (identical to SandelinsEarPressure)
   ----------------------------------------------------------
       $<seq>,<ms>,<pressure in kPa, 2 decimals>*<CS>
-      # fw=presschamber-1.0.0 proto=2 mode=<sensor|simulate> unit=kPa rate=50 sensor=40PC100G*<CS>
+      # fw=presschamber-1.1.0 proto=2 mode=sensor unit=kPa rate=50 sensor=40PC100G*<CS>
   CS  = XOR of all characters between the first character and '*', two hex
         digits.
   seq = sample number; it advances for every sample slot, so the page counts
         any slot without a line (out-of-range reading, skipped slot) as a
         missing sample.
   The status line is repeated every second; the page reads the unit from it
-  (unit=kPa) and shows red SIMULATED warnings when mode=simulate.
+  (unit=kPa). mode= is always "sensor": the field is kept only so the line
+  stays identical to protocol 2 of the sister project (this firmware has no
+  simulator).
   Two decimals = 0.01 kPa (10 Pa) steps, finer than the effective resolution,
   so nothing is lost by the rounding. Calculations inside this firmware are
   in Pa; only the output is scaled to kPa.
@@ -84,11 +86,9 @@
   * AVR's snprintf() has no float support (%f prints '?'), so the pressure
     is formatted with dtostrf().
 
-  BUILD ENVIRONMENTS (platformio.ini)
-  -----------------------------------
-    nano_sensor   : reads the sensor on A0
-    nano_simulate : synthetic fill / hold / vent cycle, reported as
-                    mode=simulate (the page shows red warnings)
+  BUILD ENVIRONMENT (platformio.ini)
+  ----------------------------------
+    nano_sensor   : reads the sensor on A0 (the only environment)
   ============================================================================
 */
 
@@ -98,12 +98,6 @@
 // ---------------------------------------------------------------------------
 // Compile-time configuration
 // ---------------------------------------------------------------------------
-
-// Simulator or real sensor. Set by platformio.ini (-DSIMULATE=0/1); defaults
-// to the simulator so an unconfigured build can never pose as real data.
-#ifndef SIMULATE
-#define SIMULATE 1
-#endif
 
 // Output sample rate in Hz. 50 Hz is plenty for filling and venting a small
 // vessel. The period (20 ms) must stay longer than OVERSAMPLE ADC
@@ -132,7 +126,7 @@
 
 // Version, sensor name and status interval, reported in the status line and
 // written by the page into every CSV file.
-#define FW_VERSION "presschamber-1.0.0"
+#define FW_VERSION "presschamber-1.1.0"
 
 // Output unit. OUT_UNIT is the unit name sent in the status line; it must be
 // a unit the page knows (Pa, hPa, kPa, mbar, bar, psi, mmHg, cmH2O).
@@ -142,13 +136,9 @@
 #define SENSOR_NAME "40PC100G"
 #define STATUS_INTERVAL_MS 1000
 
-// Mode text for the status line, derived from the same SIMULATE switch that
-// selects the data source, so a simulator build cannot claim mode=sensor.
-#if SIMULATE
-#define MODE_NAME "simulate"
-#else
+// Mode text for the status line. Always "sensor": the data come from the
+// real sensor on A0 (there is no simulator in this firmware).
 #define MODE_NAME "sensor"
-#endif
 
 /* ------------------------------------------------------------------ */
 /* Sensor                                                               */
@@ -187,35 +177,6 @@ float readPressurePa(bool &ok) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Simulated fill / hold / vent cycle                                   */
-/* ------------------------------------------------------------------ */
-
-// Smooth S-curve from 0 to 1 for x in [0,1] (clamped outside).
-static float smoothstep01(float x) {
-  if (x < 0) x = 0;
-  if (x > 1) x = 1;
-  return x * x * (3 - 2 * x);
-}
-
-// Simulated gauge pressure in Pa at time t (s). 30-s cycle:
-//   0-2 s    vented (0 kPa)
-//   2-5 s    filling: S-shaped ramp up to 300 kPa
-//   5-15 s   holding, with a slow leak (-0.8 kPa/s)
-//   15 s on  venting: exponential decay (time constant 1.5 s)
-// plus +/-0.3 kPa of noise throughout.
-float simulatedPa(float t) {
-  float p = fmod(t, 30.0f), v = 0;
-  if (p >= 2.0f && p < 5.0f) {
-    v = 300000.0f * smoothstep01((p - 2.0f) / 3.0f);       // fill
-  } else if (p >= 5.0f && p < 15.0f) {
-    v = 300000.0f - 800.0f * (p - 5.0f);                   // hold with slow leak
-  } else if (p >= 15.0f) {
-    v = 292000.0f * exp(-(p - 15.0f) / 1.5f);              // vent (starts where the hold ended)
-  }
-  return v + (float)random(-300, 301);
-}
-
-/* ------------------------------------------------------------------ */
 /* Line framing (protocol 2)                                            */
 /* ------------------------------------------------------------------ */
 
@@ -230,11 +191,11 @@ static uint8_t xorChecksum(const char *s) {
 //
 // There is NO "does it fit in the buffer" check:
 //  * the AVR serial TX buffer is only 64 bytes (63 usable), smaller than the
-//    ~85-byte status line, so such a check would never let it through;
+//    ~83-byte status line, so such a check would never let it through;
 //  * it is not needed: the UART shifts bytes out at the baud rate whether or
 //    not the PC is reading, so a blocking write always finishes quickly.
 // Worst case per 20 ms period: data line (~25 bytes, ~2 ms at 115200 baud)
-// + status line once per second (~85 bytes, ~7.5 ms) + oversampling (~7 ms)
+// + status line once per second (~83 bytes, ~7.2 ms) + oversampling (~7 ms)
 // = ~17 ms, still inside the period. If a period is ever overrun, loop()
 // skips the missed slot and the page sees it as a gap in seq.
 // Returns false only if the line could not be formatted.
@@ -262,8 +223,8 @@ void setup() {
   // 115200 baud must match the page's "Baud rate" setting (its default).
   Serial.begin(115200);
   sensorBegin();
-  // On-board LED (D13, Nano pin 16) blinks once per status line as a
-  // simple "firmware is running" indicator.
+  // On-board LED (D13, Nano pin 16) toggles with every status line (1 s on,
+  // 1 s off) as a simple "firmware is running" indicator.
   pinMode(LED_BUILTIN, OUTPUT);
   Serial.println("# PressChamber (Nano) ready");
   sendStatus();
@@ -295,15 +256,11 @@ void loop() {
   // the ~7 ms after this instant; that small constant offset is irrelevant
   // next to the camera delay the page compensates for.
   uint32_t ms = millis();
-  bool ok = true;
-#if SIMULATE
-  float pa = simulatedPa(ms / 1000.0f);
-#else
+  bool ok = true;     // set to false by readPressurePa() for implausible readings
   float pa = readPressurePa(ok);
-#endif
 
   // Status line once per second (also when readings are failing, so the page
-  // still learns the firmware version and mode). Toggle the LED with it.
+  // still learns the firmware version and unit). Toggle the LED with it.
   static uint32_t lastStatusMs = 0;
   if (ms - lastStatusMs >= STATUS_INTERVAL_MS) {
     lastStatusMs = ms;

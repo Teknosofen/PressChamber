@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pressure chamber</title>
 <!--
-  Pressure chamber (v1.0.0) - by Teknosofen
+  Pressure chamber (v1.1.0) - by Teknosofen
   -----------------------------------------
   Records the pressure in a small pressure vessel (Arduino Nano + Honeywell
   40PC100G, see src/main.cpp) together with a live camera image. Derived from
@@ -15,17 +15,15 @@
 
   Sensor input : Web Serial. Protocol 2 (see src/main.cpp):
                    $<seq>,<milliseconds>,<pressure>*<CS>      e.g.  $3901,39026,19.00*13
-                   # fw=presschamber-1.0.0 proto=2 mode=sensor unit=kPa rate=50 sensor=40PC100G*<CS>   (status, every second)
+                   # fw=presschamber-1.1.0 proto=2 mode=sensor unit=kPa rate=50 sensor=40PC100G*<CS>   (status, every second)
                  CS = XOR of the characters between the first character and '*', 2 hex digits.
                  Lines with a wrong checksum are dropped and counted; gaps in <seq> are counted
                  as missing samples. Data are only accepted after the first status line, so the
-                 unit and the SIMULATED/sensor mode are always known.
+                 unit is always known. (mode= is always "sensor" and is not used: there is no
+                 simulator, neither in the firmware nor in this page.)
                  Legacy (older firmware or other devices), still accepted:
                    <milliseconds>,<pressure>   or just   <pressure>
                  Other lines starting with # are ignored.
-  Simulated data: whenever the session contains simulated data (from the firmware's simulate
-                 build or the page's own simulator), a red warning is drawn INTO the video (so it
-                 is recorded), the sensor pill turns red and the CSV header says so.
   Camera       : any USB (UVC) camera or webcam (getUserMedia).
   Output       : the canvas (video + pressure trace + reading) is what you see AND what is recorded.
                  Raw numbers are exported separately as CSV.
@@ -103,8 +101,6 @@
   .pill i{width:9px;height:9px;border-radius:50%;background:var(--off)}
   /* JS sets class "ok" / "warn" / "off" on the pill to change the dot colour */
   .pill.ok i{background:var(--ok)} .pill.warn i{background:var(--warn)}
-  /* "sim": data are SIMULATED - red dot, red border and red text, impossible to miss */
-  .pill.sim{border-color:var(--rec);color:var(--rec);font-weight:600} .pill.sim i{background:var(--rec)}
   .pill b{font-weight:600}
 
   /* ---------- main two-column layout: video+readouts | settings side panel ---------- */
@@ -211,7 +207,8 @@
   </div>
   <!-- Right: status pills, Version info button and the credit, in one row. -->
   <div class="pills" aria-label="Connection status">
-    <!-- Sensor status: "not connected" / "connected · NN Hz" / "connected · no data" / "simulated · NN Hz" -->
+    <!-- Sensor status (set by refreshUI): "not connected" / "connected · NN Hz" / "connected · waiting for status" /
+         "connected · no data" -->
     <span class="pill off" id="pillSensor"><i></i><b>Sensor</b><span id="pillSensorTxt">not connected</span></span>
     <!-- Camera status: "off" or "<camera name> · <width>×<height>" -->
     <span class="pill off" id="pillCam"><i></i><b>Camera</b><span id="pillCamTxt">off</span></span>
@@ -274,11 +271,9 @@
       <!-- Baud rate: must match the firmware (115200), because the Nano talks through a USB-to-serial chip. -->
       <div class="row"><label for="baud">Baud rate</label>
         <select id="baud"><option>115200</option><option>9600</option><option>57600</option><option>230400</option><option>460800</option><option>921600</option></select></div>
-      <!-- Built-in waveform generator for testing without hardware (not persisted). -->
-      <div class="check"><input type="checkbox" id="simOn"><label for="simOn">Simulated sensor (no hardware)</label></div>
       <!-- Raw text of the last received line - useful for debugging the firmware output. -->
       <p class="hint">Last line received: <code id="lastLine">—</code></p>
-      <!-- Firmware identity from the status line, e.g. "fw presschamber-1.0.0 · sensor · sensor 40PC100G · 50 Hz". -->
+      <!-- Firmware identity from the status line, e.g. "fw presschamber-1.1.0 · sensor 40PC100G · 50 Hz". -->
       <p class="hint">Device: <code id="devInfo">—</code></p>
       <!-- Link quality for the whole session: valid samples, rejected lines (bad checksum/format)
            and samples missing according to the sequence numbers. -->
@@ -412,7 +407,7 @@ const UNITS = {            // factor = Pa per unit, dec = display decimals
 // sensor noise around 0 from being blown up to fill the whole chart.
 const MIN_SPAN_PA = 10000;
 // Version shown in the footer and the Version dialog. Bump on functional changes.
-const VERSION = '1.0.0', RELEASED = '2026-12-11';
+const VERSION = '1.1.0', RELEASED = '2026-12-11';
 // Shorthand for document.getElementById.
 const $ = id => document.getElementById(id);
 // Monotonic high-resolution clock in SECONDS. This is the single time base for
@@ -454,8 +449,6 @@ const S = {
   // Web Serial: port object, active reader, promise for the read loop,
   // "user asked to close" flag, and "port is open" flag.
   port:null, reader:null, loopDone:null, wantClose:false, serialOpen:false,
-  // Simulator: {start, t} while running, plus its setInterval handle.
-  sim:null, simTimer:null,
   // Link statistics: time of last received line, its text, and the
   // samples-per-second counter shown in the sensor pill.
   lastRx:0, lastLine:'', rateCount:0, rateT:now(), rate:0,
@@ -464,7 +457,7 @@ const S = {
   //              ({fw, proto, mode, unit, rate, sensor}), or null
   //   statusOk : a valid status line has arrived in the CURRENT stream; until
   //              then protocol-2 data lines are held back (dropped, not counted
-  //              as errors) so unit and mode are known before data are stored
+  //              as errors) so the unit is known before data are stored
   //   framed   : the current stream uses protocol 2; legacy-looking lines are
   //              then treated as corrupted fragments and rejected
   //   seqLast  : seq of the last accepted data line in this stream, or null
@@ -473,9 +466,9 @@ const S = {
   //              line and STALE lines that sat in the device's USB buffer
   //              while nobody was reading; storing those would put old
   //              values at the current time and count false sequence gaps.
-  //   source   : where the CURRENT data come from: 'sensor',
-  //              'simulated (firmware)', 'simulated (page)',
-  //              'unknown (legacy firmware)', or null when nothing is streaming
+  //   source   : where the CURRENT data come from: 'sensor' (protocol-2
+  //              firmware), 'unknown (legacy firmware)', or null when nothing
+  //              is streaming
   //   sources  : every source that contributed data to this session (Set)
   //   good, bad, lost : session counters - accepted samples, rejected lines,
   //              samples missing according to seq gaps
@@ -501,7 +494,7 @@ const YR = {init:false, lo:-10, hi:10}, YR2 = {init:false, lo:-10, hi:10};
 
 /* ---------- settings ---------- */
 // Element ids whose values are saved in localStorage and restored on load.
-// (simOn and camSel are deliberately not persisted.)
+// (camSel is deliberately not persisted.)
 const PERSIST = ['baud','inUnit','dispUnit','scale','smooth','showReadout','showTrace','win','yMode','yMin','yMax',
                  'ovSize','ovOpacity','delay','label','csvFmt','res','mirror','flipV','autoZero'];
 // Restore saved settings into the form controls. Unknown/missing keys are
@@ -578,7 +571,7 @@ function avgAtIdx(i, ms){
   for(let j = i; j >= 0 && c < 1000 && (c === 0 || S.tPc[j] > tmin); j--){ sum += S.corr[j]; c++; }
   return sum / c;
 }
-// Called whenever a new data source starts (serial connect or simulator on).
+// Called whenever a new data source starts (serial connect).
 // Forgets the old device-clock mapping (the new source has its own clock)
 // and, if enabled, starts the 1-second auto-zero accumulator. idx0 is the
 // index of the first sample that belongs to the new stream.
@@ -601,8 +594,6 @@ function setSource(src){
   S.sources.add(src);
   if(S.tPc.length) S.markers.push({t:now(), label:'Source: ' + src});
 }
-// True if any data in this session are simulated (firmware or page simulator).
-function sessionHasSim(){ for(const s of S.sources) if(s.startsWith('simulated')) return true; return false; }
 // Store one incoming sample.
 //   devMs : device timestamp in ms, or null if the line had only a value
 //   val   : pressure in the unit selected under "Sensor sends"
@@ -719,7 +710,8 @@ function parseLine(line){
 // Act on a valid status line:
 //  * remember it (shown under Sensor > Device and in the CSV header),
 //  * set "Sensor sends" to the reported unit, so the unit cannot be wrong,
-//  * set the data source from the reported mode ('simulate' -> simulated),
+//  * set the data source to 'sensor' (the mode= field is not used: the
+//    firmware has no simulator, so protocol-2 data always come from the sensor),
 //  * allow data lines of this stream to be stored from now on.
 // A status line with a unit the page does not know is counted as bad and
 // data stay blocked, because the values could not be converted correctly.
@@ -734,7 +726,7 @@ function applyStatus(st){
     $('inUnit').value = st.unit; readCfg(); saveSettings();
     msg('"Sensor sends" set to ' + st.unit + ' (reported by the firmware).', 'ok');
   }
-  setSource(st.mode === 'simulate' ? 'simulated (firmware)' : st.mode === 'sensor' ? 'sensor' : 'unknown (mode=' + st.mode + ')');
+  setSource('sensor');
   S.statusOk = true; S.framed = true;
 }
 // Track the protocol-2 sequence number of an accepted data line.
@@ -792,61 +784,21 @@ function zeroNow(){
 // Only user markers count (user:true); the automatic "Source: ..." markers
 // added when the data source changes do not take a number.
 function addMarker(){
-  if(!S.tPc.length){ msg('Markers need data — connect the sensor or switch on the simulator.', 'err'); return; }
+  if(!S.tPc.length){ msg('Markers need data — connect the sensor first.', 'err'); return; }
   const label = 'Event ' + (S.markers.filter(m => m.user).length + 1);
   S.markers.push({t:now(), label, user:true});
   msg('Marked: ' + label, 'ok');
 }
 
-/* ---------- simulated sensor ---------- */
-// Same 30-second cycle as simulatedPa() in the firmware: vented 0-2 s,
-// S-shaped fill to 300 kPa at 2-5 s, hold with a slow leak (-0.8 kPa/s)
-// at 5-15 s, exponential vent (time constant 1.5 s) from 15 s. Plus a
-// constant 0.8 kPa "sensor offset" (to demonstrate zeroing) and +/-0.3 kPa
-// of noise. t = simulated time in seconds; returns Pa.
-function simPa(t){
-  const p = t % 30;                                                   // position within the 30 s cycle
-  const sstep = x => { x = clamp(x,0,1); return x*x*(3-2*x); };       // smoothstep easing
-  let v = 0;
-  if(p >= 2 && p < 5) v = 300000 * sstep((p - 2) / 3);                // fill
-  else if(p >= 5 && p < 15) v = 300000 - 800 * (p - 5);               // hold, slow leak
-  else if(p >= 15) v = 292000 * Math.exp(-(p - 15) / 1.5);            // vent
-  return 800 + v + (Math.random()-0.5)*600;     // 0.8 kPa fake sensor offset + noise
-}
-// Runs every 20 ms. Generates all simulated 50 Hz samples (20 ms apart, the
-// firmware's rate) that are due since the last tick, so the effective rate stays at 50 Hz even if
-// the timer is late (e.g. throttled in a background tab). Values are divided
-// by the "Sensor sends" unit factor so that addSample() converts them back
-// to the intended Pa.
-function simTick(){
-  if(!S.sim) return;
-  const target = now() - S.sim.start;
-  while(S.sim.t <= target){
-    addSample(S.sim.t * 1000, simPa(S.sim.t) / UNITS[CFG.inUnit].f);
-    S.sim.t += 0.02;
-  }
-  S.lastRx = now(); S.lastLine = 'simulated';
-}
-// Start the simulator (refused while a real sensor is connected). The data
-// source is marked as simulated, which triggers the red warnings.
-function startSim(){
-  if(S.serialOpen){ $('simOn').checked = false; msg('Disconnect the sensor first.', 'err'); return; }
-  beginStream(); setSource('simulated (page)'); S.sim = {start:now(), t:0}; S.simTimer = setInterval(simTick, 20);
-}
-// Stop the simulator. Nothing is streaming any more, so the current source is
-// cleared (the session keeps its record of having contained simulated data).
-function stopSim(){ clearInterval(S.simTimer); S.sim = null; S.simTimer = null; S.source = null; }
-
 /* ---------- serial ---------- */
 // "Connect sensor" / "Disconnect sensor" button handler.
-// On connect: stops the simulator, shows the browser's port picker
+// On connect: shows the browser's port picker
 // (requestPort must be triggered by a user gesture), opens the port at the
 // selected baud rate and starts the background read loop.
 async function toggleSerial(){
   if(S.serialOpen){ await disconnectSerial(); return; }
   if(!('serial' in navigator)){ msg('Web Serial is not available in this browser. Use Chrome or Edge.', 'err'); return; }
   try{
-    if(S.sim){ $('simOn').checked = false; stopSim(); }
     const port = await navigator.serial.requestPort();
     await port.open({baudRate: +$('baud').value});
     S.port = port; S.wantClose = false; S.serialOpen = true; S.lastLine = '';
@@ -1219,23 +1171,6 @@ function drawOverlay(c, w, h, tDraw){
     plotTrace(c, R, t0, t1, yr, {u, fs:15*u, radius:8*u, grid:'rgba(255,255,255,.16)', zero:'rgba(255,255,255,.55)',
       text:'rgba(255,255,255,.8)', line:'#ffd23f', casing:'rgba(0,0,0,.55)', lw:2.6, marker:'#7fe3ff', dot:true});
   }
-  // SIMULATED-DATA WARNING. Drawn last, independent of the overlay options,
-  // so it cannot be switched off and is always part of snapshots and
-  // recordings. Two levels:
-  //   * simulated data streaming NOW: red frame around the whole image plus
-  //     a solid red banner "SIMULATED DATA - not a real measurement";
-  //   * simulated data earlier in this session (until "Clear data"): banner
-  //     "Session contains SIMULATED data", without the frame.
-  const simNow = S.source != null && S.source.startsWith('simulated');
-  if(simNow || sessionHasSim()){
-    if(simNow){ c.strokeStyle = '#e0261b'; c.lineWidth = 8*u; c.strokeRect(4*u, 4*u, w - 8*u, h - 8*u); }
-    const txt = simNow ? 'SIMULATED DATA — not a real measurement' : 'Session contains SIMULATED data';
-    c.font = '700 ' + (26*u) + 'px ' + FONT; c.textAlign = 'center'; c.textBaseline = 'middle';
-    const tw = c.measureText(txt).width, bw = tw + 36*u, bh = 44*u, y = m + 124*u;   // just below the reading box
-    c.fillStyle = simNow ? '#e0261b' : 'rgba(224,38,27,.75)'; rr(c, (w - bw) / 2, y, bw, bh, 6*u); c.fill();
-    c.fillStyle = '#fff'; c.fillText(txt, w / 2, y + bh / 2);
-    c.textAlign = 'left';                                          // restore the default used elsewhere
-  }
 }
 // Background shown on the stage when no camera is running: a dark radial
 // gradient with a hint text.
@@ -1395,9 +1330,8 @@ function buildCSV(){
     ['label', q(CFG.label)],
     ['markers', S.markers.length],
     ['recordings', S.recs.length],
-    // Data provenance (protocol 2). data_source lists every source that
-    // contributed to this session, e.g. "sensor" or "simulated (firmware)".
-    ['simulated_data', sessionHasSim() ? 'YES' : 'no'],
+    // Data provenance. data_source lists every source that contributed to
+    // this session: "sensor" (protocol 2) and/or "unknown (legacy firmware)".
     ['data_source', q([...S.sources].join(' + ') || 'none')],
     ['firmware', S.dev ? (S.dev.fw || '') : ''],                        // last connected device
     ['sensor', S.dev ? (S.dev.sensor || '') : ''],
@@ -1405,8 +1339,6 @@ function buildCSV(){
     ['rejected_lines', S.bad],                                        // bad checksum / format
     ['missing_samples', S.lost]                                       // from sequence-number gaps
   ];
-  // A simulated session gets an unmistakable first line.
-  if(sessionHasSim()) meta.unshift(['WARNING', 'SIMULATED DATA - not a real measurement']);
   const lines = meta.map(([k, v]) => '# ' + k + sep + v);
   // ---- Column header ----
   lines.push(['time_s','device_ms','raw_Pa','pressure_Pa','pressure_' + unit,'recording_time_s','marker'].join(sep));
@@ -1453,16 +1385,14 @@ function setPill(id, txtId, cls, txt){ $(id).className = 'pill ' + cls; $(txtId)
 function refreshUI(){
   const dec = UNITS[CFG.dispUnit].dec, f = 1 / UNITS[CFG.dispUnit].f, n = S.tPc.length;
   // sensor pill
-  // Priority: simulated (red "sim" style) > no data for 1.5 s > waiting for
-  // the first status line > normal. When lines were lost, the share of
+  // Priority: no data for 1.5 s > waiting for the first status line >
+  // normal. When lines were lost, the share of
   // missing samples is appended, e.g. "· 0.4 % lost".
   const age = now() - S.lastRx, hz = Math.round(S.rate) + ' Hz';
   const lossTxt = S.lost ? ' · ' + (100 * S.lost / (S.good + S.lost)).toFixed(1) + ' % lost' : '';
-  if(S.sim) setPill('pillSensor','pillSensorTxt','sim','SIMULATED (page) · ' + hz);
-  else if(S.serialOpen){
+  if(S.serialOpen){
     if(age >= 1.5) setPill('pillSensor','pillSensorTxt','warn','connected · no data');
     else if(!S.source) setPill('pillSensor','pillSensorTxt','warn','connected · waiting for status');
-    else if(S.source.startsWith('simulated')) setPill('pillSensor','pillSensorTxt','sim','SIMULATED (firmware) · ' + hz + lossTxt);
     else if(S.source === 'sensor') setPill('pillSensor','pillSensorTxt','ok','connected · ' + hz + lossTxt);
     else setPill('pillSensor','pillSensorTxt','warn','connected · ' + S.source + ' · ' + hz);
   }
@@ -1470,7 +1400,7 @@ function refreshUI(){
   $('btnSerial').textContent = S.serialOpen ? 'Disconnect sensor' : 'Connect sensor';
   $('lastLine').textContent = S.lastLine || '—';
   // Device identity (from the last status line) and session link statistics.
-  $('devInfo').textContent = S.dev ? 'fw ' + (S.dev.fw || '?') + ' · ' + (S.dev.mode || '?') + ' · sensor ' + (S.dev.sensor || '?') + ' · ' + (S.dev.rate || '?') + ' Hz'
+  $('devInfo').textContent = S.dev ? 'fw ' + (S.dev.fw || '?') + ' · sensor ' + (S.dev.sensor || '?') + ' · ' + (S.dev.rate || '?') + ' Hz'
                                    : (S.source === 'unknown (legacy firmware)' ? 'legacy firmware (no status line)' : '—');
   $('linkStats').textContent = (S.good || S.bad || S.lost) ? S.good.toLocaleString() + ' ok · ' + S.bad + ' rejected · ' + S.lost + ' missing' : '—';
   $('baud').disabled = S.serialOpen;                        // baud can only be changed before opening
@@ -1487,7 +1417,7 @@ function refreshUI(){
   $('zeroTxt').textContent = S.zeroPa.toFixed(1) + ' Pa';
   $('btnCsv').disabled = n === 0;
   $('btnClear').disabled = n === 0 || S.recording;
-  $('sessInfo').textContent = n ? n.toLocaleString() + ' samples · ' + fmtTime(S.tPc[n-1] - S.sessionStart) + ' · ' + S.markers.length + ' markers' + (sessionHasSim() ? ' · contains SIMULATED data' : '') : 'no data yet';
+  $('sessInfo').textContent = n ? n.toLocaleString() + ' samples · ' + fmtTime(S.tPc[n-1] - S.sessionStart) + ' · ' + S.markers.length + ' markers' : 'no data yet';
   // recording button
   const b = $('btnRec');
   b.textContent = S.recording ? 'Stop recording' : 'Start recording'; b.classList.toggle('on', S.recording);
@@ -1553,7 +1483,6 @@ function init(){
   // Changing resolution or camera restarts a running camera.
   $('res').addEventListener('change', () => { if(S.stream) startCamera(); });
   $('camSel').addEventListener('change', () => { if(S.stream) startCamera(); });
-  $('simOn').addEventListener('change', e => e.target.checked ? startSim() : stopSim());
 
   // Buttons
   $('btnSerial').addEventListener('click', toggleSerial);

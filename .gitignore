@@ -5,3 +5,7 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+# Python bytecode caches
+__pycache__/
+# Office lock files (created while a .docx/.pptx is open in Word/PowerPoint)
+~$*
