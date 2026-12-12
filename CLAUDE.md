@@ -7,13 +7,11 @@ implementation when in doubt.
 ## Working rules (from the user, always follow)
 
 - **All code must be verbosely commented**: C++, JS, HTML, CSS, ini, Python, everything.
-- **Commits**: git user is Teknosofen. End every commit message with these two lines, in this
-  order:
+- **Commits**: git user is Teknosofen. End every commit message with these lines:
 
   ```
-  Supported by Claude.
+  Designed by Teknosofen, Supported by Claude.
 
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   ```
 
   Commit and push (to `origin main`) only when the user asks.
@@ -86,12 +84,11 @@ once per second. The page:
 
 ## Status (2026-12-11)
 
-- Both envs build (RAM ~17 %, flash ~28 %).
+- `nano_sensor` builds (RAM ~17 %, flash ~23 %).
 - The page was tested end to end in headless Edge with a fake Web Serial port and a fake camera
-  (both injected via the DevTools protocol): 50 Hz, 0 rejected, 0 missing; markers, recording and
-  simulated warnings all work.
-- **Not yet tested on real hardware**: the sensor isn't wired and nothing has been uploaded to a
-  Nano yet.
+  (both injected via the DevTools protocol): 50 Hz, 0 rejected, 0 missing; markers and recording work.
+- **Tested on real hardware** (Nano + 40PC100G, 1.1.0): the user confirmed on 2026-12-11 that it
+  works as specified.
 
 ## Environment gotchas (Windows 11)
 
@@ -117,10 +114,6 @@ once per second. The page:
 
 ## Possible next steps (ask the user which)
 
-1. Flash `nano_sensor`; verify rate, checksums and gaps on the real port, and zero/offset with
-   the vessel vented.
-2. The slides are updated for 1.1.0 (end-user order: everyday use first, hardware and firmware
-   upload last; no simulator) and the capture tools only have the `sensor` mode. The manual,
-   DESIGN.docx and the diagrams still describe the 1.0.0 simulator and need regenerating.
-3. Keep the docs in step: after changing the page, re-run the slide/docs pipeline.
-4. Port anything new back to the ear page if it applies there.
+1. Keep the docs in step: after changing the page, re-run the slide/docs pipeline (all docs are
+   regenerated for 1.1.0: end-user order, no simulator).
+2. Port anything new back to the ear page if it applies there.

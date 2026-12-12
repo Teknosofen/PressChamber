@@ -86,8 +86,8 @@ para(d, 'Created by **Teknosofen**', size=10, color=MUTED, after=30)
 para(d, 'This document explains how the system works and why it is built the way it is. The full '
      'technical reference, with every function name and table, is docs/DESIGN.md in the repository; '
      'operating instructions are in User_Manual.docx.', color=MUTED)
-callout(d, 'Note', 'Status on ' + DATE + ': the firmware builds and the web app has been tested end to end '
-        'with a fake (scripted) serial port and camera. The sensor has **not yet been tested on real hardware**.')
+callout(d, 'Note', 'Status on ' + DATE + ': the system has been **tested on real hardware** (Arduino Nano '
+        'with the 40PC100G) and **works as specified**. See chapter 8.')
 page_break(d)
 
 toc(d)
@@ -271,8 +271,6 @@ table(d, ['Decision', 'Reason'], [
 # ---- 7. Limitations ---------------------------------------------------------------------------------------
 heading(d, '7. Known limitations')
 bullets(d, [
-    '**Not tested on real hardware yet**: the sensor is not wired, and the real port, rate and zero offset '
-    'are still to be checked.',
     '**Sensor pin numbers are unverified**: use the Honeywell datasheet.',
     'The plausibility window lets readings up to about 754 kPa (≈ 109 psi) through, i.e. a little above the '
     'sensor\'s 100 psi range, where the reading is no longer specified.',
@@ -288,7 +286,7 @@ table(d, ['Test', 'Result'], [
     ['Build the firmware (nano_sensor, 1.1.0)', 'Pass; RAM ≈ 17 %, flash ≈ 23 %'],
     ['Web app in headless Edge with a fake serial port and fake camera', '50 Hz, 0 rejected lines, 0 missing samples'],
     ['Same set-up: Mark event and recording', 'All work as designed'],
-    ['Real Nano with the 40PC100G', '**Not yet done**'],
+    ['Real hardware: Arduino Nano with the Honeywell 40PC100G, firmware presschamber-1.1.0', '**Pass: works as specified**'],
 ], [9.5, 7.5])
 
 d.save(OUT)

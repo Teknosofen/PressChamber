@@ -405,8 +405,7 @@ prompt appears while there is unsaved data or a recording.
 | Headless Edge end-to-end with a fake Web Serial port and a fake camera (injected via the DevTools protocol), kPa status line | 50 Hz, 0 rejected, 0 missing |
 | Same set-up: Mark event, recording (1.0.0) | Numbered markers and recording work |
 
-Not yet verified: **nothing has run on real hardware**. No firmware has been uploaded to a Nano,
-the sensor is not wired, and Web Serial through Chrome's port picker with the real CH340 port,
-the real 50 Hz rate, checksums and gaps on the real port, and zero/offset with the vessel vented
-are untested. The 40PC pin numbering in the wiring is **unverified**; take it from the Honeywell
-datasheet.
+| Real hardware: Arduino Nano + Honeywell 40PC100G, firmware presschamber-1.1.0, web app 1.1.0 | **Pass: works as specified** |
+
+The 40PC pin numbering is still not given in the wiring diagram (it is labelled by function only);
+take it from the Honeywell datasheet.
