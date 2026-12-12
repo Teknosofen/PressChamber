@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1130" height="680" viewBox="0 0 1130 680" font-family="Arial, Helvetica, sans-serif">
+<!-- ===================================================================================
+     system-overview-v2.svg - PROPOSED version 2 of the PressChamber system (DESIGN_ver2).
+     Hand-written SVG in the same visual style as system-overview.svg (colours, fonts,
+     arrow marker) so the two versions can be compared side by side.
+     Version 2 adds two O2 measurements on serial ports used AT THE SAME TIME
+     (Hummingbird Paracube on Serial1, PyroScience FDO2 on Serial2), a galvanic O2 cell
+     on ADS1115 #1, and moves the pressure reading to ADS1115 #2 (ratio to the 5 V supply).
+     The microcontroller is a LilyGo T-Display S3 (ESP32-S3) - see DESIGN_ver2 chapter 3.
+     Rendered to PNG by tools/docs/build_design_v2.py with headless Edge.
+     =================================================================================== -->
+<title>PressChamber v2 (proposal) – system overview</title>
+<!-- shared arrow head, the same as in the v1 diagrams -->
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#566670"/></marker></defs>
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<text x="20" y="34" font-size="20" font-weight="bold" fill="#0A6C74">PressChamber v2 (proposal) – system overview</text>
+
+<!-- ===== Pressure vessel (left): all four sensors take their gas from it ===== -->
+<rect x="20" y="80" width="120" height="380" rx="10" fill="#F6EEE6" stroke="#8A6A4A" stroke-width="1.5"/>
+<text x="80" y="262" font-size="14" text-anchor="middle" font-weight="bold" fill="#18222A">Pressure</text>
+<text x="80" y="280" font-size="14" text-anchor="middle" font-weight="bold" fill="#18222A">vessel</text>
+
+<!-- ===== Sensors column (blue = from v1, green = new in v2) ===== -->
+<!-- 40PC100G: the sensor is unchanged, only its read-out moves to ADS1115 #2 -->
+<rect x="200" y="90" width="200" height="60" rx="8" fill="#E8F1F8" stroke="#2F6A9A" stroke-width="1.5"/>
+<text x="300" y="115" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Honeywell 40PC100G</text>
+<text x="300" y="134" font-size="12" text-anchor="middle" fill="#18222A">0–100 psi gauge (v1)</text>
+<!-- galvanic O2 cell, mV output -->
+<rect x="200" y="190" width="200" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="300" y="215" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Galvanic O₂ cell</text>
+<text x="300" y="234" font-size="12" text-anchor="middle" fill="#18222A">≈ 0.5 mV / kPa O₂</text>
+<!-- Hummingbird digital O2 sensor, 5 V UART -->
+<rect x="200" y="290" width="200" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="300" y="315" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Hummingbird O₂</text>
+<text x="300" y="334" font-size="12" text-anchor="middle" fill="#18222A">UART, 5 V levels</text>
+<!-- PyroScience FDO2 optical O2 sensor, 3.0 V UART -->
+<rect x="200" y="390" width="200" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="300" y="415" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">PyroScience FDO2</text>
+<text x="300" y="434" font-size="12" text-anchor="middle" fill="#18222A">UART, 3.0 V levels</text>
+
+<!-- gas connections vessel -> sensors (tube, side port or sample line) -->
+<polyline points="140,120 200,120" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="140,220 200,220" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="140,320 200,320" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="140,420 200,420" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- ===== Interface column: two ADCs and the level shifter ===== -->
+<rect x="450" y="90" width="160" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="530" y="115" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">ADS1115 #2 (0x49)</text>
+<text x="530" y="134" font-size="12" text-anchor="middle" fill="#18222A">pressure ÷ 5 V, ±4.096 V</text>
+<rect x="450" y="190" width="160" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="530" y="215" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">ADS1115 #1 (0x48)</text>
+<text x="530" y="234" font-size="12" text-anchor="middle" fill="#18222A">O₂ cell, ±0.256 V</text>
+<rect x="450" y="290" width="160" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="530" y="315" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Level shifter</text>
+<text x="530" y="334" font-size="12" text-anchor="middle" fill="#18222A">5 V ↔ 3.3 V (BSS138)</text>
+
+<!-- sensor -> interface -->
+<polyline points="400,120 450,120" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="400,220 450,220" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="400,320 450,320" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+
+<!-- ===== Microcontroller ===== -->
+<rect x="670" y="80" width="180" height="400" rx="10" fill="#EEF0F7" stroke="#4A5A8A" stroke-width="1.5"/>
+<text x="760" y="104" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">LilyGo T-Display S3</text>
+<text x="760" y="121" font-size="12" text-anchor="middle" fill="#18222A">ESP32-S3, 3.3 V logic</text>
+<text x="760" y="138" font-size="12" text-anchor="middle" fill="#18222A">FW presschamber-2.0.0</text>
+<!-- pin labels inside the MCU box, at the height where each connection arrives -->
+<text x="678" y="190" font-size="11" fill="#566670">I²C: GPIO43 SDA / 44 SCL</text>
+<text x="678" y="340" font-size="11" fill="#566670">Serial1: GPIO17 TX / 18 RX</text>
+<text x="678" y="440" font-size="11" fill="#566670">Serial2: GPIO12 TX / 13 RX</text>
+
+<!-- interface -> MCU: both ADCs share one I2C bus -->
+<polyline points="610,120 640,120 640,175 670,175" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="610,220 640,220 640,175" fill="none" stroke="#566670" stroke-width="1.5"/>
+<text x="640" y="268" font-size="11" text-anchor="middle" fill="#566670">I²C bus</text>
+<polyline points="610,320 670,320" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<!-- FDO2 directly to Serial2 (3.0 V levels suit the 3.3 V ESP32-S3; 1 kOhm in the TX line) -->
+<polyline points="400,420 670,420" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="535" y="412" font-size="11" text-anchor="middle" fill="#566670">direct, 1 kΩ in the TX line</text>
+
+<!-- ===== PC with the web page ===== -->
+<rect x="910" y="80" width="200" height="400" rx="10" fill="#F7F9FA" stroke="#9AA7B0" stroke-width="1.5"/>
+<text x="1010" y="104" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">PC – Chrome / Edge</text>
+<text x="1010" y="121" font-size="12" text-anchor="middle" fill="#18222A">recorder page v2.0.0</text>
+<text x="922" y="170" font-size="12" fill="#18222A">• pressure (kPa)</text>
+<text x="922" y="192" font-size="12" fill="#18222A">• O₂ cell: mV → pO₂</text>
+<text x="922" y="208" font-size="12" fill="#18222A">   (calibrated in air)</text>
+<text x="922" y="230" font-size="12" fill="#18222A">• Hummingbird: text,</text>
+<text x="922" y="246" font-size="12" fill="#18222A">   decoded by a profile</text>
+<text x="922" y="268" font-size="12" fill="#18222A">• FDO2: pO₂, T, status</text>
+<text x="922" y="290" font-size="12" fill="#18222A">• overlay, video, CSV</text>
+<polyline points="850,360 910,360" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="880" y="350" font-size="11" text-anchor="middle" fill="#566670">USB</text>
+<text x="880" y="378" font-size="11" text-anchor="middle" fill="#566670">proto 3</text>
+
+<!-- ===== Camera, unchanged from v1 ===== -->
+<rect x="200" y="520" width="200" height="56" rx="8" fill="#E8F1F8" stroke="#2F6A9A" stroke-width="1.5"/>
+<text x="300" y="553" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">USB camera (v1)</text>
+<polyline points="400,548 1010,548 1010,480" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- legend / footnote -->
+<text x="20" y="625" font-size="12" fill="#566670">Blue = from version 1 · Green = new in version 2 · Both serial O₂ sensors run at the same time.</text>
+<text x="20" y="645" font-size="12" fill="#566670">Sensor pin numbers and connectors: take them from each device's datasheet.</text>
+</svg>

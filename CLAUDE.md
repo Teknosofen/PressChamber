@@ -10,7 +10,7 @@ implementation when in doubt.
 - **Commits**: git user is Teknosofen. End every commit message with these lines:
 
   ```
-  Designed by Teknosofen, Supported by Claude.
+  Designed by Teknosofen, Co-authored by Claude.
 
   ```
 
@@ -61,6 +61,22 @@ Records the pressure in a small pressure vessel and shows it live over a camera 
 - `docs/`: `User_Manual.docx`, `User_Guide_Slides.pptx`, `DESIGN.docx` (narrative, with
   figures), `DESIGN.md` (detailed reference), `diagrams/*.svg|.drawio` (system overview,
   firmware loop, web-app data flow; the .drawio files are the editable source).
+- `docs/datasheets/`: TI ADS1115 (SBAS444E) and PyroScience FDO2 (v21) datasheets.
+- `docs/DESIGN_ver2.docx` (built by `tools/docs/build_design_v2.py`; diagrams
+  `docs/diagrams/system-overview-v2.svg` and `wiring-v2.svg`, hand-written SVG, no .drawio yet):
+  **proposal, not built**. The user wants BOTH serial O2 sensors usable at the same time, so v2
+  uses a **LilyGo T-Display S3 (ESP32-S3)** with the AllFlusher pin map
+  (github.com/Teknosofen/AllFlusher, `firmware/display/include/PinConfig.h`):
+  - I2C on GPIO43/44, carrying:
+    - ADS1115 #1 (0x48): galvanic O2 cell, ±0.256 V, 64 SPS, config 0x0A63;
+    - ADS1115 #2 (0x49): 40PC100G output and the 5 V supply, each via a matched ×0.6 divider,
+      pressure from their ratio (ratiometric).
+  - Serial1 GPIO17/18: Hummingbird (5 V UART, 19200 8N1) through a BSS138 level shifter. The
+    user will supply its full spec later.
+  - Serial2 GPIO12/13: PyroScience FDO2. Its UART is 3.0 V, **max 3.3 V (not 5 V tolerant)**.
+    Reuse the AllFlusher `FDO2_Sensor` driver unchanged; 1 kΩ in the line to the FDO2 RX.
+  - Protocol 3: `$seq,ms,kPa,mV`, `@1,seq,text` (Hummingbird raw text), `@2,seq,…` (decoded FDO2).
+  - When editing the SVGs: Edge collapses leading spaces in `<text>`, so indent with x instead.
 - `tools/slides/` (inject.js, capture.js, crop.py, build_deck.py) and `tools/docs/` (docxkit.py,
   build_manual.py, build_design.py) generate the docs; the pipeline is in the README. Edit the
   scripts, never the generated .docx/.pptx. `shots/` and `build/` are git-ignored.

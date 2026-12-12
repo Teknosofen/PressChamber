@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="800" viewBox="0 0 1240 800" font-family="Arial, Helvetica, sans-serif">
+<!-- ===================================================================================
+     wiring-v2.svg - PROPOSED wiring of PressChamber version 2 (DESIGN_ver2, chapter 5).
+     Block-and-net style: every block lists its own connections, and the lines show the
+     signal paths. Net names used throughout: 5V (USB VBUS from the board's 5V pin),
+     3V3 (the board's 3.3 V regulator), GND, SDA, SCL.
+     Pin map = the AllFlusher T-Display S3 pin map (I2C bus 0 on GPIO43/44, Serial1 on
+     GPIO17/18, Serial2 on GPIO12/13), so the FDO2 driver and wiring can be reused.
+     Sensor pins are named BY FUNCTION ONLY: take pin numbers from each datasheet.
+     Rendered to PNG by tools/docs/build_design_v2.py with headless Edge.
+     =================================================================================== -->
+<title>PressChamber v2 (proposal) – wiring</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#566670"/></marker></defs>
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<text x="20" y="34" font-size="20" font-weight="bold" fill="#0A6C74">PressChamber v2 (proposal) – wiring</text>
+
+<!-- ============ Analog front end 1: galvanic O2 cell (far left, top) ============ -->
+<rect x="20" y="70" width="250" height="150" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="32" y="92" font-size="13" font-weight="bold" fill="#18222A">Galvanic O₂ cell + filter</text>
+<!-- monospace lines act as a tiny schematic -->
+<text x="32" y="118" font-size="12" font-family="Consolas, monospace" fill="#18222A">cell + ──1 kΩ──┬── AIN0</text>
+<text x="118" y="138" font-size="12" font-family="Consolas, monospace" fill="#18222A">1 µF film</text>
+<text x="32" y="158" font-size="12" font-family="Consolas, monospace" fill="#18222A">cell − ──1 kΩ──┴── AIN1</text>
+<text x="32" y="178" font-size="12" font-family="Consolas, monospace" fill="#18222A">cell − ── GND (at the ADC)</text>
+<text x="32" y="205" font-size="11" fill="#566670">twisted pair, short leads</text>
+
+<!-- ============ Analog front end 2: 40PC100G with matched dividers (far left, bottom) ============ -->
+<rect x="20" y="270" width="250" height="250" rx="8" fill="#E8F1F8" stroke="#2F6A9A" stroke-width="1.5"/>
+<text x="32" y="292" font-size="13" font-weight="bold" fill="#18222A">40PC100G + matched dividers</text>
+<text x="32" y="314" font-size="12" font-family="Consolas, monospace" fill="#18222A">sensor Vs  ── 5V</text>
+<text x="32" y="332" font-size="12" font-family="Consolas, monospace" fill="#18222A">sensor GND ── GND</text>
+<text x="32" y="362" font-size="12" fill="#18222A">AIN0 ← Vout via 10 kΩ;</text>
+<text x="46" y="380" font-size="12" fill="#18222A">15 kΩ ∥ 100 nF from AIN0 to GND</text>
+<text x="32" y="412" font-size="12" fill="#18222A">AIN1 ← 5V via 10 kΩ (identical divider);</text>
+<text x="46" y="430" font-size="12" fill="#18222A">15 kΩ ∥ 100 nF from AIN1 to GND</text>
+<text x="32" y="458" font-size="12" fill="#18222A">P from the ratio AIN0 / AIN1</text>
+<text x="32" y="482" font-size="11" fill="#566670">×0.6: 4.5 V → 2.70 V, 5.25 V → 3.15 V</text>
+<text x="32" y="500" font-size="11" fill="#566670">0.1 % resistors; 100 nF at the sensor Vs</text>
+
+<!-- ============ ADS1115 #1 (O2 cell) ============ -->
+<rect x="320" y="70" width="210" height="150" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="332" y="92" font-size="13" font-weight="bold" fill="#18222A">ADS1115 #1 – O₂ cell</text>
+<text x="332" y="114" font-size="12" fill="#18222A">VDD ── 3V3 (+100 nF), GND</text>
+<text x="332" y="132" font-size="12" fill="#18222A">ADDR ── GND  → address 0x48</text>
+<text x="332" y="150" font-size="12" fill="#18222A">SDA/SCL ── bus</text>
+<text x="332" y="168" font-size="12" fill="#18222A">AIN0 − AIN1, PGA ±0.256 V</text>
+<text x="332" y="186" font-size="12" fill="#18222A">64 SPS continuous (0x0A63)</text>
+<text x="332" y="204" font-size="12" fill="#18222A">AIN2/AIN3: spare (2nd cell)</text>
+
+<!-- ============ ADS1115 #2 (pressure + supply) ============ -->
+<rect x="320" y="270" width="210" height="150" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="332" y="292" font-size="13" font-weight="bold" fill="#18222A">ADS1115 #2 – pressure</text>
+<text x="332" y="314" font-size="12" fill="#18222A">VDD ── 3V3 (+100 nF), GND</text>
+<text x="332" y="332" font-size="12" fill="#18222A">ADDR ── VDD  → address 0x49</text>
+<text x="332" y="350" font-size="12" fill="#18222A">SDA/SCL ── bus</text>
+<text x="332" y="368" font-size="12" fill="#18222A">AIN0 = pressure, AIN1 = 5 V</text>
+<text x="332" y="386" font-size="12" fill="#18222A">single-ended, PGA ±4.096 V</text>
+<text x="332" y="404" font-size="12" fill="#18222A">860 SPS single-shot, scanned</text>
+
+<!-- analog paths into the ADCs -->
+<polyline points="270,145 320,145" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="270,345 320,345" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- ============ I2C bus: both ADCs to GPIO43/44 ============ -->
+<polyline points="530,145 570,145 570,345 530,345" fill="none" stroke="#4A5A8A" stroke-width="2"/>
+<polyline points="570,245 620,245" fill="none" stroke="#4A5A8A" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="425" y="442" font-size="11" text-anchor="middle" fill="#4A5A8A">I²C bus: 400 kHz, pull-ups to 3V3</text>
+
+<!-- ============ Microcontroller board ============ -->
+<rect x="620" y="70" width="250" height="450" rx="10" fill="#EEF0F7" stroke="#4A5A8A" stroke-width="1.5"/>
+<text x="745" y="94" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">LilyGo T-Display S3</text>
+<text x="745" y="111" font-size="12" text-anchor="middle" fill="#18222A">ESP32-S3 · 3.3 V logic, not 5 V tolerant</text>
+<!-- power pins -->
+<text x="632" y="150" font-size="12" fill="#18222A">5V   → net 5V (USB VBUS)</text>
+<text x="632" y="170" font-size="12" fill="#18222A">3V3  → net 3V3</text>
+<text x="632" y="190" font-size="12" fill="#18222A">GND  → net GND</text>
+<!-- I2C pins (left edge, where the bus arrives) -->
+<text x="632" y="240" font-size="12" font-weight="bold" fill="#18222A">GPIO43 = SDA</text>
+<text x="632" y="258" font-size="12" font-weight="bold" fill="#18222A">GPIO44 = SCL</text>
+<!-- UART pins (right edge) -->
+<text x="860" y="300" font-size="12" text-anchor="end" font-weight="bold" fill="#18222A">Serial1 TX = GPIO17</text>
+<text x="860" y="320" font-size="12" text-anchor="end" font-weight="bold" fill="#18222A">Serial1 RX = GPIO18</text>
+<text x="860" y="400" font-size="12" text-anchor="end" font-weight="bold" fill="#18222A">Serial2 TX = GPIO12</text>
+<text x="860" y="420" font-size="12" text-anchor="end" font-weight="bold" fill="#18222A">Serial2 RX = GPIO13</text>
+<text x="860" y="490" font-size="12" text-anchor="end" fill="#18222A">USB-C (native USB CDC)</text>
+
+<!-- ============ Level shifter for the Hummingbird ============ -->
+<rect x="920" y="270" width="140" height="90" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="990" y="291" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Level shifter</text>
+<text x="990" y="309" font-size="11" text-anchor="middle" fill="#18222A">BSS138, 2 channels</text>
+<text x="990" y="327" font-size="11" text-anchor="middle" fill="#18222A">LV = 3V3, HV = 5V</text>
+<text x="990" y="345" font-size="11" text-anchor="middle" fill="#18222A">GND = GND</text>
+<polyline points="870,296 920,296" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="920,316 870,316" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- ============ Hummingbird sensor ============ -->
+<rect x="1090" y="250" width="140" height="130" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="1160" y="271" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Hummingbird O₂</text>
+<text x="1102" y="291" font-size="11" fill="#18222A">UART 19200 8N1</text>
+<text x="1102" y="307" font-size="11" fill="#18222A">5 V levels</text>
+<text x="1102" y="323" font-size="11" fill="#18222A">RX ← HV1 (GPIO17)</text>
+<text x="1102" y="339" font-size="11" fill="#18222A">TX → HV2 (GPIO18)</text>
+<text x="1102" y="355" font-size="11" fill="#18222A">supply: per manual</text>
+<text x="1102" y="371" font-size="11" fill="#18222A">GND ── GND</text>
+<polyline points="1060,296 1090,296" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="1090,316 1060,316" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- ============ FDO2 sensor (direct, 3.0 V UART) ============ -->
+<rect x="1010" y="390" width="220" height="130" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="1120" y="411" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">PyroScience FDO2</text>
+<text x="1022" y="431" font-size="11" fill="#18222A">UART 19200 8N1, 3.0 V (max 3.3 V)</text>
+<text x="1022" y="447" font-size="11" fill="#18222A">RX ← 1 kΩ ← GPIO12</text>
+<text x="1022" y="463" font-size="11" fill="#18222A">TX → GPIO13 (direct)</text>
+<text x="1022" y="479" font-size="11" fill="#18222A">supply ── 5V (3.3–5.0 V allowed)</text>
+<text x="1022" y="495" font-size="11" fill="#18222A">GND ── GND</text>
+<text x="1022" y="511" font-size="11" fill="#C92D25">never 5 V on its RX pin</text>
+<polyline points="870,396 1010,396" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="940" y="389" font-size="11" text-anchor="middle" fill="#566670">1 kΩ</text>
+<polyline points="1010,416 870,416" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+<!-- ============ PC link ============ -->
+<polyline points="870,486 960,486 960,580" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="880" y="580" width="350" height="56" rx="8" fill="#F7F9FA" stroke="#9AA7B0" stroke-width="1.5"/>
+<text x="1055" y="604" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">PC – recorder page (Web Serial)</text>
+<text x="1055" y="623" font-size="11" text-anchor="middle" fill="#18222A">no driver needed (USB CDC); camera on its own USB port</text>
+
+<!-- ============ Notes ============ -->
+<text x="20" y="580" font-size="13" font-weight="bold" fill="#18222A">Notes</text>
+<text x="20" y="602" font-size="12" fill="#18222A">• All power comes from USB 5 V. 5V: 40PC100G, FDO2, level shifter HV, Hummingbird (if 5 V).</text>
+<text x="20" y="620" font-size="12" fill="#18222A">   3V3: both ADS1115s and the level shifter LV. Check the total current against the USB port.</text>
+<text x="20" y="638" font-size="12" fill="#18222A">• No 5 V signal may reach an ESP32-S3 pin or the FDO2 RX pin.</text>
+<text x="20" y="656" font-size="12" fill="#18222A">• ADS1115 modules: their I²C pull-ups go to their own VDD (3V3), which suits the ESP32-S3.</text>
+<text x="20" y="674" font-size="12" fill="#18222A">• Pin map is the AllFlusher T-Display S3 map (I²C bus 0, Serial1, Serial2).</text>
+<text x="20" y="692" font-size="12" fill="#18222A">• Board header pins (5V, 3V3) and all sensor pins: check against each datasheet before wiring.</text>
+</svg>
