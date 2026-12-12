@@ -26,7 +26,7 @@
                        newest raw text line from serial port 1 (Hummingbird); decoded in
                        this page by a "sensor profile"
                    @2,<seq>,<pO2 hPa>,<temp C>,<status hex>,<p mbar>,<RH %>*<CS>
-                       decoded result from the FDO2 on serial port 2 (about 2 per second)
+                       decoded result from the FDO2 on serial port 2 (5 per second)
                    # fw=presschamber-2.0.0 proto=3 mode=sensor unit=kPa rate=50 sensor=ABP150PG p=ok o2cell=ok s1=raw,19200,ok s2=fdo2,ok*<CS>
                        status, every second; p/o2cell/s1/s2 give each device's state
                        (none = not found at start, ok, lost = nothing for 2 s)
@@ -443,7 +443,7 @@
       <div class="check"><input type="checkbox" id="trS2" checked><label for="trS2"><i class="sw" data-ch="s2"></i>Port 2 (FDO2)</label></div>
       <!-- Length of the scrolling trace in the video overlay, in seconds. -->
       <div class="row"><label for="win">Trace window</label>
-        <select id="win"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">60 s</option></select></div>
+        <select id="win"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">60 s</option><option value="120">120 s</option><option value="240">240 s</option></select></div>
       <!-- Y axis: automatic (follows the data) or fixed limits (in the display unit). Applies to both charts. -->
       <div class="row"><label for="yMode">Vertical range</label>
         <select id="yMode"><option value="auto">Automatic</option><option value="fixed">Fixed</option></select></div>
@@ -531,7 +531,7 @@ const VERSION = '2.0.0', RELEASED = '2026-12-12';
 // cell and for the cross-checks: pO2 in air = O2_AIR x absolute pressure.
 const O2_AIR = 0.2095;
 // A slow serial reading (port 1 / port 2) older than this many seconds is
-// shown as "—" instead of a value (the FDO2 sends about 2 per second).
+// shown as "—" instead of a value (the FDO2 sends 5 per second).
 const SLOW_FRESH_S = 3;
 // The three oxygen channels: display name and line colour, on the dark video
 // overlay (ov) and on the white session chart (ss). The same colours are used

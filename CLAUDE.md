@@ -57,6 +57,7 @@ Records the pressure in a small pressure vessel and shows it live over a camera 
   - Works with O2 data only (v2 board without its pressure sensor): pill "O₂ only, pressure
     sensor not found", CSV rows = O2 reading times (metadata `rows`), markers/Clear enabled
     (`hasAnyData()`). Tested headless with the real board's FDO2-only line format.
+  - Trace window 5/10/20/30/60/120/240 s (120 and 240 added on request).
   - The v1.1.0 notes below still apply.
   - Single **Mark event (M)** button: numbered markers Event 1, 2, …; markers carry
     `user:true` so the automatic "Source: …" markers are not numbered.
@@ -98,7 +99,8 @@ Records the pressure in a small pressure vessel and shows it live over a camera 
   - Protocol 3: `$seq,ms,kPa,mV`, `@1,seq,text` (Hummingbird raw text), `@2,seq,…` (decoded FDO2).
   - Firmware `src/esp32/main.cpp` = recorder **presschamber-2.0.0** (env `t_display_s3`): 50 Hz
     slots, `$` lines only with a good ABP reading, `@` lines carry the newest slot's seq, FDO2
-    `#MRAW` every 500 ms via the async driver, status line every 1 s with none/ok/lost states,
+    `#MRAW` every 200 ms = **5 Hz** (user's choice; measured round trip 163-169 ms, ~120 ms of it the
+    sensor's own measurement, so ~6 Hz is the FDO2's maximum; #BCST is no faster and writes flash), status line every 1 s with none/ok/lost states,
     I2C devices re-probed every 1 s (ping before read, so no `[E] Wire.cpp` noise in the stream).
     Display: FDO2 status text after the RH value (user's request: saves a line).
     **Tested on hardware with only the FDO2 connected** (2026-12-12): @2 ~2/s, all checksums OK,

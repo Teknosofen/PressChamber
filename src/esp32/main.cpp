@@ -53,7 +53,11 @@ static const uint32_t SLOT_MS        = 20;     // 50 Hz pressure / cell rate
 static const uint32_t STATUS_MS      = 1000;   // status line period
 static const uint32_t PROBE_MS       = 1000;   // look again for missing I2C devices
 static const uint32_t LOST_MS        = 2000;   // no good data this long -> "lost"
-static const uint32_t FDO2_PERIOD_MS = 50;     // one #MRAW measurement every 50 ms (20 Hz) if the sensor keeps up
+// FDO2 rate: 5 Hz. Measured on the real sensor (2026-12-12): one #MRAW round
+// trip takes 164-169 ms (about 120 ms of it is the sensor's own measurement,
+// about 42 ms the reply at 19200 baud), so ~6 Hz is its maximum; 200 ms gives
+// a steady 5 Hz with some margin.
+static const uint32_t FDO2_PERIOD_MS = 200;    // one #MRAW measurement every 200 ms (5 Hz)
 static const uint32_t FDO2_TIMEOUT_MS = 1000;  // give up on an answer after 1 s
 static const uint32_t DISPLAY_MS     = 250;    // display refresh
 
