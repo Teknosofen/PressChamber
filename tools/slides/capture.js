@@ -114,14 +114,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const rects = await js(`(() => {
     const r = el => { const b = el.getBoundingClientRect(); return [b.left + scrollX, b.top + scrollY, b.width, b.height]; };
     const q = s => document.querySelector(s);
-    const side = [...document.querySelectorAll('.side section')].map(r);   // side-panel sections, in page order
+    // Side-panel sections, found by their heading text (not by position: page
+    // 2.0.0 inserted the O2 sections between Sensor and Camera).
+    const secs = [...document.querySelectorAll('.side section')];
+    const sec = h => r(secs.find(s => s.querySelector('h2').textContent.trim() === h));
     return { page: [0, 0, document.documentElement.scrollWidth, document.documentElement.scrollHeight],
       header: r(q('.top')), pills: r(q('.pills')), stage: r(q('.stage')), readout: r(q('.readout')),
       actions: r(q('.actions')), msg: r(q('#msg')),                         // (no separate marker row on this page)
       // "Whole session": from its heading down to the bottom of the chart
       session: (() => { const a = q('.sessionhead').getBoundingClientRect(), b = q('#sess').getBoundingClientRect();
                         return [a.left + scrollX, a.top + scrollY, b.right - a.left, b.bottom - a.top]; })(),
-      sensor: side[0], camera: side[1], calibration: side[2], overlay: side[3], export: side[4],
+      sensor: sec('Sensor'), camera: sec('Camera'), calibration: sec('Calibration'), overlay: sec('Overlay on video'), export: sec('Export'),
       pill: document.getElementById('pillSensorTxt').textContent, dev: document.getElementById('devInfo').textContent,
       link: document.getElementById('linkStats').textContent, unit: document.getElementById('inUnit').value,
       cam: document.getElementById('pillCamTxt').textContent };

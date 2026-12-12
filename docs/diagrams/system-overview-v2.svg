@@ -5,7 +5,8 @@
      arrow marker) so the two versions can be compared side by side.
      Version 2 adds two O2 measurements on serial ports used AT THE SAME TIME
      (Hummingbird Paracube on Serial1, PyroScience FDO2 on Serial2), a galvanic O2 cell
-     on ADS1115 #1, and moves the pressure reading to ADS1115 #2 (ratio to the 5 V supply).
+     on an ADS1115, and replaces the analog 40PC100G with a Honeywell ABP I2C pressure sensor
+     (ABPMANV150PG2A3, 0x28, the AllFlusher supply-pressure part) on the same I2C bus.
      The microcontroller is a LilyGo T-Display S3 (ESP32-S3) - see DESIGN_ver2 chapter 3.
      Rendered to PNG by tools/docs/build_design_v2.py with headless Edge.
      =================================================================================== -->
@@ -21,10 +22,10 @@
 <text x="80" y="280" font-size="14" text-anchor="middle" font-weight="bold" fill="#18222A">vessel</text>
 
 <!-- ===== Sensors column (blue = from v1, green = new in v2) ===== -->
-<!-- 40PC100G: the sensor is unchanged, only its read-out moves to ADS1115 #2 -->
-<rect x="200" y="90" width="200" height="60" rx="8" fill="#E8F1F8" stroke="#2F6A9A" stroke-width="1.5"/>
-<text x="300" y="115" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Honeywell 40PC100G</text>
-<text x="300" y="134" font-size="12" text-anchor="middle" fill="#18222A">0–100 psi gauge (v1)</text>
+<!-- Honeywell ABP: digital pressure sensor, connects straight to the I2C bus (no ADC needed) -->
+<rect x="200" y="90" width="200" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
+<text x="300" y="115" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Honeywell ABP</text>
+<text x="300" y="134" font-size="12" text-anchor="middle" fill="#18222A">0–150 psi gauge, I²C 0x28</text>
 <!-- galvanic O2 cell, mV output -->
 <rect x="200" y="190" width="200" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
 <text x="300" y="215" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Galvanic O₂ cell</text>
@@ -44,19 +45,15 @@
 <polyline points="140,320 200,320" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
 <polyline points="140,420 200,420" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
 
-<!-- ===== Interface column: two ADCs and the level shifter ===== -->
-<rect x="450" y="90" width="160" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
-<text x="530" y="115" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">ADS1115 #2 (0x49)</text>
-<text x="530" y="134" font-size="12" text-anchor="middle" fill="#18222A">pressure ÷ 5 V, ±4.096 V</text>
+<!-- ===== Interface column: the O2-cell ADC and the level shifter ===== -->
 <rect x="450" y="190" width="160" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
-<text x="530" y="215" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">ADS1115 #1 (0x48)</text>
+<text x="530" y="215" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">ADS1115 (0x48)</text>
 <text x="530" y="234" font-size="12" text-anchor="middle" fill="#18222A">O₂ cell, ±0.256 V</text>
 <rect x="450" y="290" width="160" height="60" rx="8" fill="#E9F5EC" stroke="#2E7D4F" stroke-width="1.5"/>
 <text x="530" y="315" font-size="13" text-anchor="middle" font-weight="bold" fill="#18222A">Level shifter</text>
 <text x="530" y="334" font-size="12" text-anchor="middle" fill="#18222A">5 V ↔ 3.3 V (BSS138)</text>
 
 <!-- sensor -> interface -->
-<polyline points="400,120 450,120" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
 <polyline points="400,220 450,220" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
 <polyline points="400,320 450,320" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 
@@ -66,14 +63,15 @@
 <text x="760" y="121" font-size="12" text-anchor="middle" fill="#18222A">ESP32-S3, 3.3 V logic</text>
 <text x="760" y="138" font-size="12" text-anchor="middle" fill="#18222A">FW presschamber-2.0.0</text>
 <!-- pin labels inside the MCU box, at the height where each connection arrives -->
-<text x="678" y="190" font-size="11" fill="#566670">I²C: GPIO43 SDA / 44 SCL</text>
+<text x="678" y="160" font-size="11" fill="#566670">I²C 1: GPIO10 / 11 (ABP)</text>
+<text x="678" y="190" font-size="11" fill="#566670">I²C 0: GPIO43 / 44 (ADS)</text>
 <text x="678" y="340" font-size="11" fill="#566670">Serial1: GPIO17 TX / 18 RX</text>
 <text x="678" y="440" font-size="11" fill="#566670">Serial2: GPIO12 TX / 13 RX</text>
 
 <!-- interface -> MCU: both ADCs share one I2C bus -->
-<polyline points="610,120 640,120 640,175 670,175" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
-<polyline points="610,220 640,220 640,175" fill="none" stroke="#566670" stroke-width="1.5"/>
-<text x="640" y="268" font-size="11" text-anchor="middle" fill="#566670">I²C bus</text>
+<polyline points="400,120 650,120 650,155 670,155" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<polyline points="610,220 640,220 640,185 670,185" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="640" y="268" font-size="11" text-anchor="middle" fill="#566670">I²C buses</text>
 <polyline points="610,320 670,320" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <!-- FDO2 directly to Serial2 (3.0 V levels suit the 3.3 V ESP32-S3; 1 kOhm in the TX line) -->
 <polyline points="400,420 670,420" fill="none" stroke="#566670" stroke-width="1.5" marker-end="url(#arrow)" marker-start="url(#arrow)"/>

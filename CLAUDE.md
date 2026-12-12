@@ -42,7 +42,22 @@ Records the pressure in a small pressure vessel and shows it live over a camera 
     simulated data back. The status line always says `mode=sensor`.
 - `platformio.ini`: a single env `nano_sensor` (= `default_envs`); board `nanoatmega328`
   (old bootloader).
-- `web/press_chamber_recorder.html`: web app v1.1.0, derived from the ear page.
+- `web/press_chamber_recorder.html`: web app **v2.0.0** (2026-12-12), derived from the ear page.
+  Reads protocol 3 (`$seq,ms,kPa,mV`, `@1`, `@2`, device states p/o2cell/s1/s2) and still protocol 2.
+  - O2 strip under the pressure readouts; side panels O₂ cell (Calibrate in air, k = mV ÷
+    (0.2095 × air pressure), stored as `_cal` in settings), Port 1 · Hummingbird (profiles:
+    provisional Hummingbird / first stand-alone number / custom regex; re-decodes stored lines on
+    change), Port 2 · FDO2 (status bits in words), Cross-checks (air: vs 0.2095 × absolute pressure).
+  - Overlay O2 box. "Signals in the trace" tick boxes (trP, trCell, trS1, trS2) choose what the
+    video trace and the session chart show; O2 signals with the same unit share one right-hand
+    scale, each other unit gets its own (stepped inward); with pressure off, the first O2 scale
+    draws the grid.
+  - CSV gets O2 columns (slow values repeated, with age in ms). Storage key `pressChamber.v2`
+    (falls back to v1 settings once). Tested headless with a fake protocol-3 port.
+  - Works with O2 data only (v2 board without its pressure sensor): pill "O₂ only, pressure
+    sensor not found", CSV rows = O2 reading times (metadata `rows`), markers/Clear enabled
+    (`hasAnyData()`). Tested headless with the real board's FDO2-only line format.
+  - The v1.1.0 notes below still apply.
   - Single **Mark event (M)** button: numbered markers Event 1, 2, …; markers carry
     `user:true` so the automatic "Source: …" markers are not numbered.
   - Units kPa/bar/mbar/psi/Pa/hPa/mmHg/cmH2O; `MIN_SPAN_PA` = 10 kPa for the auto range.
@@ -64,18 +79,37 @@ Records the pressure in a small pressure vessel and shows it live over a camera 
 - `docs/datasheets/`: TI ADS1115 (SBAS444E) and PyroScience FDO2 (v21) datasheets.
 - `docs/DESIGN_ver2.docx` (built by `tools/docs/build_design_v2.py`; diagrams
   `docs/diagrams/system-overview-v2.svg` and `wiring-v2.svg`, hand-written SVG, no .drawio yet):
-  **proposal, not built**. The user wants BOTH serial O2 sensors usable at the same time, so v2
+  **proposal, partly built** (FDO2 working on real hardware, 2026-12-12). The user wants BOTH serial O2 sensors usable at the same time, so v2
   uses a **LilyGo T-Display S3 (ESP32-S3)** with the AllFlusher pin map
   (github.com/Teknosofen/AllFlusher, `firmware/display/include/PinConfig.h`):
-  - I2C on GPIO43/44, carrying:
-    - ADS1115 #1 (0x48): galvanic O2 cell, ±0.256 V, 64 SPS, config 0x0A63;
-    - ADS1115 #2 (0x49): 40PC100G output and the 5 V supply, each via a matched ×0.6 divider,
-      pressure from their ratio (ratiometric).
+  - I2C bus 0 on GPIO43/44 and bus 1 on GPIO10/11, carrying:
+    - ADS1115 (0x48): galvanic O2 cell, ±0.256 V, 64 SPS, config 0x0A63;
+    - vessel pressure: Honeywell **ABPMANV150PG2A3** (0–150 psi gauge, 14-bit, 3.3 V, I2C 0x28),
+      the AllFlusher supply-pressure sensor, on I2C bus 1 (Wire1, GPIO10/11, own 4.7 kΩ pull-ups),
+      soldered to the header pins (the user has no JST cable); reuse `readABPPressure()`. It
+      replaces the 40PC100G in v2 (an earlier draft had an ADS1115 #2 with dividers; dropped).
   - Serial1 GPIO17/18: Hummingbird (5 V UART, 19200 8N1) through a BSS138 level shifter. The
     user will supply its full spec later.
   - Serial2 GPIO12/13: PyroScience FDO2. Its UART is 3.0 V, **max 3.3 V (not 5 V tolerant)**.
     Reuse the AllFlusher `FDO2_Sensor` driver unchanged; 1 kΩ in the line to the FDO2 RX.
+    The driver is now in `src/esp32/FDO2_Sensor.h/.cpp`, copied from ParallelMixer (commit e878604;
+    AllFlusher has the same driver). Comments added plus two fixes (#ERRO decoded via handleErrorAnswer; real 100 ms gap timeout in waitForResponse) that the user will copy back; otherwise keep the code in step
+    with ParallelMixer/AllFlusher. The AllFlusher GitHub repo is not publicly readable.
   - Protocol 3: `$seq,ms,kPa,mV`, `@1,seq,text` (Hummingbird raw text), `@2,seq,…` (decoded FDO2).
+  - Firmware `src/esp32/main.cpp` = recorder **presschamber-2.0.0** (env `t_display_s3`): 50 Hz
+    slots, `$` lines only with a good ABP reading, `@` lines carry the newest slot's seq, FDO2
+    `#MRAW` every 500 ms via the async driver, status line every 1 s with none/ok/lost states,
+    I2C devices re-probed every 1 s (ping before read, so no `[E] Wire.cpp` noise in the stream).
+    Display: FDO2 status text after the RH value (user's request: saves a line).
+    **Tested on hardware with only the FDO2 connected** (2026-12-12): @2 ~2/s, all checksums OK,
+    room air 210.9 hPa pO2 at 1005.7 mbar. FDO2 answers `#VERS 8 1 341 15`.
+  - Bring-up test = env `t_display_s3_hwtest` (`src/esp32_hwtest/main.cpp`, includes
+    PinConfig.h via `-I src/esp32`): I2C scans, raw serial bytes in hex, and a start-up check of
+    the FDO2 TX idle level with pull-downs (found a power/wiring fault: both pins low).
+  - `wiring-v2.svg` shows the T-Display S3 from the **display side** (user's request): P1 on the
+    left (GND, GND, 43, 44, 18, 17, 21, 16, NC, GND, GND, 3V), P2 on the right (3V, 1, 2, 3, 10,
+    11, 12, 13, NC, NC, GND, 5V). LilyGo's pinout picture shows the BACK (mirror image).
+  - ADC board: Adafruit ADS1115, product 1085 (STEMMA QT version). ADDR is soldered to GND (0x48).
   - When editing the SVGs: Edge collapses leading spaces in `<text>`, so indent with x instead.
 - `tools/slides/` (inject.js, capture.js, crop.py, build_deck.py) and `tools/docs/` (docxkit.py,
   build_manual.py, build_design.py) generate the docs; the pipeline is in the README. Edit the
