@@ -8,16 +8,18 @@
 //
 // What it does
 // ------------
-// A 50 Hz slot clock (one slot = 20 ms, sequence number seq = slot number).
+// A 20 Hz slot clock (one slot = 50 ms, sequence number seq = slot number;
+// 20 Hz is enough for the vessel pressure, user's decision 2026-12-13).
 // In every slot:
 //   * pressure: one 2-byte read of the Honeywell ABP (I2C bus 1, 0x28), gauge
 //     pressure in kPa;
 //   * O2 cell: the latest result of the ADS1115 (I2C bus 0, 0x48), which runs
 //     on its own at 64 SPS, AIN0-AIN1, +-0.256 V, in mV;
-//   * one data line  $<seq>,<ms>,<kPa>,<mV>*CS  (mV empty if the ADS1115 is
-//     missing). The page's time axis and "missing samples" count come from
-//     these lines, so they are sent only when the pressure reading is good:
-//     a bad or missing reading leaves a gap in seq, like version 1.
+//   * one data line  $<seq>,<ms>,<kPa>,<mV>*CS. A field is EMPTY when its
+//     sensor gave no value in this slot (missing, or a failed read), e.g.
+//     "$120,2404,,11.482*CS" = O2 cell only, no pressure sensor. The line is
+//     sent when at least one of the two has a value; with neither, the slot
+//     leaves a gap in seq (counted by the page as a missing sample).
 // Besides the slots, from the main loop:
 //   * Port 1 (Serial1, Hummingbird): every complete text line is forwarded
 //     as  @1,<seq>,<text>*CS  (decoded in the page by a "sensor profile");
@@ -26,7 +28,7 @@
 //     sensor is slower than that); each result goes out as
 //     @2,<seq>,<pO2 hPa>,<temp C>,<status hex>,<p mbar>,<RH %>*CS ;
 //   * once per second a status line
-//     # fw=presschamber-2.0.0 proto=3 mode=sensor unit=kPa rate=50 sensor=ABP150PG
+//     # fw=presschamber-2.0.0 proto=3 mode=sensor unit=kPa rate=20 sensor=ABP150PG
 //       p=<st> o2cell=<st> s1=raw,19200,<st> s2=fdo2,<st>*CS
 //     where each <st> is none (never seen), ok, or lost (no good data for 2 s);
 //   * the display shows all values (4 Hz).
@@ -49,7 +51,7 @@
 
 // ---- Identification and timing ----------------------------------------------
 static const char    *FW_ID          = "presschamber-2.0.0";
-static const uint32_t SLOT_MS        = 20;     // 50 Hz pressure / cell rate
+static const uint32_t SLOT_MS        = 50;     // 20 Hz pressure / cell rate (rate= in the status line follows it)
 static const uint32_t STATUS_MS      = 1000;   // status line period
 static const uint32_t PROBE_MS       = 1000;   // look again for missing I2C devices
 static const uint32_t LOST_MS        = 2000;   // no good data this long -> "lost"
@@ -60,6 +62,12 @@ static const uint32_t LOST_MS        = 2000;   // no good data this long -> "los
 static const uint32_t FDO2_PERIOD_MS = 200;    // one #MRAW measurement every 200 ms (5 Hz)
 static const uint32_t FDO2_TIMEOUT_MS = 1000;  // give up on an answer after 1 s
 static const uint32_t DISPLAY_MS     = 250;    // display refresh
+
+// I2C bus 0 (ADS1115) runs at 100 kHz instead of the 400 kHz in PinConfig.h:
+// the Adafruit board's 10 kOhm pull-ups give slow edges, and at 400 kHz the
+// bus timed out about every 2 s (core error 263 = timeout, 2026-12-13). The
+// cell needs only two short transfers per 50 ms slot, so 100 kHz is ample.
+static const uint32_t I2C0_CLOCK_HZ  = 400000;
 
 // ---- ADS1115 (TI SBAS444E) ----------------------------------------------------
 static const uint8_t  ADS_REG_CONVERSION = 0x00;   // latest result, 16-bit two's complement
@@ -104,6 +112,14 @@ static uint32_t lastProbeMs  = 0;
 static uint32_t lastFdo2Ms   = 0;     // when the last #MRAW was started
 static uint32_t lastDispMs   = 0;
 static bool     adsReady     = false; // ADS1115 configured (re-checked every PROBE_MS)
+static uint32_t adsErrors    = 0;     // failed ADS1115 reads in the current status period
+static uint32_t adsFailRun   = 0;     // consecutive slots without a cell reading
+
+// After this many consecutive slots without a cell reading (0.5 s) the
+// ADS1115 counts as gone and is configured again at the next probe. A
+// single failed read only costs its own slot (empty mV field).
+static const uint32_t ADS_FAIL_LIMIT = 500 / SLOT_MS;   // 0.5 s worth of slots
+
 static bool     abpPresent   = false; // ABP answered its address at the last probe
 static bool     fdo2Busy     = false; // an #MRAW answer is pending
 
@@ -159,13 +175,26 @@ static bool adsWriteReg(uint8_t reg, uint16_t value) {
   Wire.write((uint8_t)(value & 0xFF));
   return Wire.endTransmission() == 0;
 }
+// I2C diagnostics of bus 0 for the "# stats" line (reset every period):
+//   i2cWrErr  : failed pointer writes; i2cWrCode = the last endTransmission()
+//               code (2 = address NACK, 3 = data NACK, 4 = other, 5 = timeout)
+//   i2cRdErr  : reads that returned fewer than 2 bytes
+//   i2cMaxUs  : longest adsReadReg() call in microseconds
+static uint32_t i2cWrErr = 0, i2cRdErr = 0, i2cMaxUs = 0;
+static uint8_t  i2cWrCode = 0;
+
 static bool adsReadReg(uint8_t reg, uint16_t &value) {
+  uint32_t t0 = micros();
+  bool ok = false;
   Wire.beginTransmission(ADS1115_ADDR);
   Wire.write(reg);
-  if (Wire.endTransmission() != 0) return false;               // no ACK
-  if (Wire.requestFrom((uint8_t)ADS1115_ADDR, (uint8_t)2) != 2) return false;
-  value = ((uint16_t)Wire.read() << 8) | Wire.read();
-  return true;
+  uint8_t e = Wire.endTransmission();
+  if (e != 0) { i2cWrErr++; i2cWrCode = e; }                  // no ACK / bus error
+  else if (Wire.requestFrom((uint8_t)ADS1115_ADDR, (uint8_t)2) != 2) i2cRdErr++;
+  else { value = ((uint16_t)Wire.read() << 8) | Wire.read(); ok = true; }
+  uint32_t us = micros() - t0;
+  if (us > i2cMaxUs) i2cMaxUs = us;
+  return ok;
 }
 
 // Write the O2-cell configuration and read it back (bit 15, OS, reads
@@ -197,27 +226,43 @@ static bool readAbp(float &kPa) {
 // forgets its configuration when it loses power.
 static void probeI2c() {
   abpPresent = i2cPresent(Wire1, ABP_ADDR);
-  if (!adsReady) adsReady = adsSetup();
+  if (!adsReady) {
+    adsReady = adsSetup();
+  } else {
+    // Still configured? After a power glitch the ADS1115 restarts with its
+    // default configuration (single-shot, +-2.048 V), which would give wrong
+    // mV values without any read error. Compare and configure again if needed.
+    uint16_t cfg;
+    if (adsReadReg(ADS_REG_CONFIG, cfg) && (cfg & 0x7FFF) != (ADS_CONFIG_O2 & 0x7FFF)) adsReady = adsSetup();
+  }
 }
 
 // =================================================================================
-// One 50 Hz slot: pressure + cell -> $ line
+// One 20 Hz slot: pressure + cell -> $ line
 // =================================================================================
 static void doSlot(uint32_t now) {
-  // O2 cell (optional). A failed read marks the ADS1115 for re-configuration.
+  // O2 cell (optional). A failed read only costs this slot's cell value
+  // (empty mV field). It is NOT retried at once: on the real board a retry
+  // right after a failure failed as well and only added another timeout.
+  // After ADS_FAIL_LIMIT such slots in a row the ADS1115 is configured
+  // again at the next probe. Failed reads are counted and reported in the
+  // "# stats" comment line.
   float mV = NAN;
   if (adsReady) {
     uint16_t raw;
-    if (adsReadReg(ADS_REG_CONVERSION, raw)) {
+    bool ok = adsReadReg(ADS_REG_CONVERSION, raw);
+    if (ok) {
       mV = (int16_t)raw * ADS_MV_PER_LSB;
       stCell.good(now);
+      adsFailRun = 0;
     } else {
-      adsReady = false;
+      adsErrors++;
+      if (++adsFailRun >= ADS_FAIL_LIMIT) { adsReady = false; adsFailRun = 0; }
     }
   }
   lastMV = mV;
 
-  // Pressure (required for a $ line). A failed read waits for the next probe.
+  // Pressure (optional, like the cell). A failed read waits for the next probe.
   float kPa = NAN;
   if (abpPresent) {
     if (readAbp(kPa)) stP.good(now);
@@ -225,9 +270,12 @@ static void doSlot(uint32_t now) {
   }
   lastKPa = kPa;
 
-  // $<seq>,<ms>,<kPa>,<mV>  - only with a good pressure value.
-  if (!isnan(kPa)) {
-    String line = "$" + String(seq) + "," + String(now) + "," + String(kPa, 2) + ",";
+  // $<seq>,<ms>,<kPa>,<mV> with an empty field for a sensor without a value;
+  // no line at all if neither sensor has one.
+  if (!isnan(kPa) || !isnan(mV)) {
+    String line = "$" + String(seq) + "," + String(now) + ",";
+    if (!isnan(kPa)) line += String(kPa, 2);
+    line += ",";
     if (!isnan(mV)) line += String(mV, 3);
     sendFramed(line);
   }
@@ -302,20 +350,27 @@ static void serviceFdo2(uint32_t now) {
 // Status line and display
 // =================================================================================
 static void sendStatus(uint32_t now) {
-  String s = String("# fw=") + FW_ID + " proto=3 mode=sensor unit=kPa rate=50 sensor=ABP150PG" +
+  String s = String("# fw=") + FW_ID + " proto=3 mode=sensor unit=kPa rate=" + String(1000 / SLOT_MS) + " sensor=ABP150PG" +
              " p=" + stP.text(now) + " o2cell=" + stCell.text(now) +
              " s1=raw," + HUMMINGBIRD_BAUD + "," + stS1.text(now) +
              " s2=fdo2," + stS2.text(now);
   sendFramed(s);
 
-  // FDO2 timing for the last period, as a comment line (the page ignores '#'
-  // lines that are not status lines). Only while the FDO2 is answering.
+  // Statistics of the last period, as a comment line (the page ignores '#'
+  // lines that are not status lines): FDO2 rate and round-trip time (only
+  // while the FDO2 answers) and the number of failed ADS1115 reads.
   if (fdo2Count) {
-    Serial.printf("# fdo2 rate=%lu/s rtt_avg=%lu ms rtt_max=%lu ms\n", (unsigned long)fdo2Count,
-                  (unsigned long)(fdo2RttSum / fdo2Count), (unsigned long)fdo2RttMax);
+    Serial.printf("# stats fdo2_rate=%lu/s rtt_avg=%lu ms rtt_max=%lu ms ads_err=%lu\n", (unsigned long)fdo2Count,
+                  (unsigned long)(fdo2RttSum / fdo2Count), (unsigned long)fdo2RttMax, (unsigned long)adsErrors);
+  } else {
+    Serial.printf("# stats ads_err=%lu\n", (unsigned long)adsErrors);
   }
+  Serial.printf("# i2c0 wr_err=%lu (last code %u) rd_err=%lu max_read=%lu us\n",
+                (unsigned long)i2cWrErr, i2cWrCode, (unsigned long)i2cRdErr, (unsigned long)i2cMaxUs);
+  i2cWrErr = i2cRdErr = i2cMaxUs = 0; i2cWrCode = 0;
   fdo2Rate = fdo2Count;
   fdo2Count = fdo2RttSum = fdo2RttMax = 0;
+  adsErrors = 0;
 }
 
 // One text row (font 2, 16 px; 18 px per row), padded so old text is erased.
@@ -325,6 +380,9 @@ static void showRow(int row, uint16_t colour, const String &text) {
   tft.drawString(text, 4, 4 + row * 18, 2);
 }
 
+// Colours: the SAME as in the web page (CH in web/press_chamber_recorder.html):
+// vessel pressure white, O2 cell green, FDO2 orange-yellow (TFT_ORANGE =
+// #FFB400), Hummingbird yellow. Change both places together.
 static void updateDisplay(uint32_t now) {
   showRow(1, TFT_WHITE,  "Pressure: " + (isnan(lastKPa) ? String(stP.text(now)) : String(lastKPa, 2) + " kPa"));
   showRow(2, TFT_GREEN,  "O2 cell:  " + (isnan(lastMV)  ? String(stCell.text(now)) : String(lastMV, 3) + " mV"));
@@ -365,9 +423,11 @@ void setup() {
   showRow(0, TFT_CYAN, String("PressChamber ") + FW_ID);
   showRow(1, TFT_WHITE, "starting...");
 
-  // Both I2C buses at 400 kHz, then look for the ADS1115 and the ABP.
-  Wire.begin(I2C0_SDA_PIN, I2C0_SCL_PIN, I2C_CLOCK_HZ);
+  // I2C bus 0 (ADS1115) at 100 kHz, bus 1 (ABP) at 400 kHz, then look for both.
+  Wire.begin(I2C0_SDA_PIN, I2C0_SCL_PIN, I2C0_CLOCK_HZ);    // ADS1115: 100 kHz, see I2C0_CLOCK_HZ
   Wire1.begin(I2C1_SDA_PIN, I2C1_SCL_PIN, I2C_CLOCK_HZ);
+  // NOTE: the Wire timeout is left at its default (50 ms). Shorter values
+  // (5 and 20 ms) were tried on 2026-12-13 and made most ADS1115 reads FAIL.
   probeI2c();
 
   // Port 1: Hummingbird, 19200 8N1.
@@ -390,7 +450,7 @@ void setup() {
 void loop() {
   uint32_t now = millis();
 
-  // 50 Hz slot. Deadline scheduling as in version 1: if the loop was late
+  // 20 Hz slot. Deadline scheduling as in version 1: if the loop was late
   // (e.g. display drawing), the missed slots are SKIPPED, not caught up, so
   // seq still counts real time and the gap shows as missing samples.
   if ((int32_t)(now - nextSlotMs) >= 0) {

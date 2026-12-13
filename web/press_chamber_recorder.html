@@ -20,14 +20,16 @@
 
   Sensor input : Web Serial. Protocol 3 (a superset of protocol 2):
                    $<seq>,<milliseconds>,<pressure>[,<cell mV>]*<CS>   e.g.  $3901,39026,19.00,11.482*2F
-                       pressure sample, 50 per second; the cell mV field is new in protocol 3
-                       and may be empty when the ADS1115 is missing
+                       pressure sample, 20 per second (version 2; version 1: 50); the cell mV field is new in protocol 3.
+                       Either field may be EMPTY when its sensor has no value (e.g. only the O2
+                       cell connected: "$120,2404,,11.482*CS"); an empty pressure is stored as
+                       NaN and shown as a gap in the trace and a dash in the readouts
                    @1,<seq>,<text>*<CS>
                        newest raw text line from serial port 1 (Hummingbird); decoded in
                        this page by a "sensor profile"
                    @2,<seq>,<pO2 hPa>,<temp C>,<status hex>,<p mbar>,<RH %>*<CS>
                        decoded result from the FDO2 on serial port 2 (5 per second)
-                   # fw=presschamber-2.0.0 proto=3 mode=sensor unit=kPa rate=50 sensor=ABP150PG p=ok o2cell=ok s1=raw,19200,ok s2=fdo2,ok*<CS>
+                   # fw=presschamber-2.0.0 proto=3 mode=sensor unit=kPa rate=20 sensor=ABP150PG p=ok o2cell=ok s1=raw,19200,ok s2=fdo2,ok*<CS>
                        status, every second; p/o2cell/s1/s2 give each device's state
                        (none = not found at start, ok, lost = nothing for 2 s)
                  Protocol 2 (version 1 Nano) is the same without the mV field, @ lines and
@@ -82,7 +84,7 @@
     /* page background, card/panel background, hairlines, main text, secondary text */
     --paper:#edf0f2; --panel:#ffffff; --line:#ccd4da; --ink:#18222a; --muted:#566670;
     /* primary buttons, text on primary, recording red, video stage background, trace yellow */
-    --accent:#0a6c74; --accent-ink:#ffffff; --rec:#c92d25; --stage:#0d1215; --trace:#ffd23f;
+    --accent:#0a6c74; --accent-ink:#ffffff; --rec:#c92d25; --stage:#0d1215; --trace:#ffffff;   /* --trace: vessel pressure = white, as on the board's display */
     /* status-pill dot colours: connected, attention, off */
     --ok:#1d9a5a; --warn:#d89a00; --off:#9aa7b0;
     /* system UI font stack (Windows first, then macOS/others) */
@@ -536,11 +538,20 @@ const SLOW_FRESH_S = 3;
 // The three oxygen channels: display name and line colour, on the dark video
 // overlay (ov) and on the white session chart (ss). The same colours are used
 // for the coloured squares in the readout strip.
+// Channel colours, the SAME as on the T-Display S3 (src/esp32/main.cpp,
+// updateDisplay): vessel pressure white, O2 cell green, Hummingbird (port 1)
+// yellow, FDO2 orange-yellow (amber, TFT_ORANGE = #FFB400).
+//   ov : on the dark video overlay (bright, like the display)
+//   ss : on the white session chart and as the swatch in the side panel (a
+//        darker shade of the same colour, so it stays readable on white)
+// The pressure has no CH entry: overlay PRESSURE_OV, session chart PRESSURE_SS.
 const CH = {
-  cell:{name:'O₂ cell', ov:'#7ee08f', ss:'#2b8a3e'},
-  s1:  {name:'Port 1',  ov:'#ffa94d', ss:'#d9480f'},
-  s2:  {name:'FDO2',    ov:'#a5b4ff', ss:'#4c3fb5'}
+  cell:{name:'O₂ cell', ov:'#4ce06a', ss:'#2b8a3e'},
+  s1:  {name:'Port 1',  ov:'#ffee33', ss:'#a89400'},
+  s2:  {name:'FDO2',    ov:'#ffb400', ss:'#e06a00'}
 };
+const PRESSURE_OV = '#ffffff';   // vessel pressure on the overlay: white, as on the display
+const PRESSURE_SS = '#1f2a30';   // ... on the white session chart white is invisible: near-black
 // FDO2 status bits (from the FDO2 datasheet, as in the AllFlusher/ParallelMixer
 // FDO2_Sensor driver). fatal = the reading is invalid while the bit is set.
 const FDO2_BITS = [
@@ -772,11 +783,14 @@ function avgArr(arr, i, ms){
 // Mean of the corrected pressure (Pa) over the window [tPc[i] - ms, tPc[i]],
 // walking backwards from index i. Always includes sample i itself and at
 // most 1000 samples. Returns null if i < 0. Used for the "smoothed" readouts.
+// Samples without a pressure value (NaN: version 2 line with an empty
+// pressure field) are skipped; NaN is returned if the window has none, and
+// the callers show that as a dash (NaN also never wins a peak/lowest comparison).
 function avgAtIdx(i, ms){
   if(i < 0) return null;
   const tmin = S.tPc[i] - ms/1000; let sum = 0, c = 0;
-  for(let j = i; j >= 0 && c < 1000 && (c === 0 || S.tPc[j] > tmin); j--){ sum += S.corr[j]; c++; }
-  return sum / c;
+  for(let j = i, k = 0; j >= 0 && k < 1000 && (k === 0 || S.tPc[j] > tmin); j--, k++){ if(isFinite(S.corr[j])){ sum += S.corr[j]; c++; } }
+  return c ? sum / c : NaN;
 }
 // Called whenever a new data source starts (serial connect).
 // Forgets the old device-clock mapping (the new source has its own clock)
@@ -840,9 +854,13 @@ function addSample(devMs, val, mV){
   // samples collected during that second are recomputed ("backfilled") with
   // the new offset, and peak/lowest are reset.
   if(S.az){
-    if(S.az.start == null) S.az.start = tp;
-    S.az.sum += pa; S.az.n++;
-    if(tp - S.az.start >= 1){
+    // Only real pressure values count; without any (no pressure sensor) the
+    // auto-zero simply keeps waiting.
+    if(isFinite(pa)){
+      if(S.az.start == null) S.az.start = tp;
+      S.az.sum += pa; S.az.n++;
+    }
+    if(S.az.n && tp - S.az.start >= 1){
       S.zeroPa = S.az.sum / S.az.n;
       for(let j = S.az.idx0; j < S.raw.length; j++) S.corr[j] = (S.raw[j] - S.zeroPa) * CFG.scale;   // backfill the zeroing second
       S.az = null; S.peak = -Infinity; S.min = Infinity;
@@ -1011,7 +1029,7 @@ function crossCheck(){
   if(o.s2 && isFinite(o.s2.pO2)) kpa[CH.s2.name] = o.s2.pO2 / 10;
   if(CFG.xAir){
     const n = S.tPc.length;
-    if(!n || t - S.tPc[n-1] > 1) return {lines:['No pressure reading: the expected pO₂ cannot be computed.'], warn:false};
+    if(!n || t - S.tPc[n-1] > 1 || !isFinite(S.corr[n-1])) return {lines:['No pressure reading: the expected pO₂ cannot be computed.'], warn:false};
     const pAbs = S.corr[n-1] / 1000 + CFG.baro / 10, exp = O2_AIR * pAbs;  // kPa
     lines.push('Expected in air: ' + exp.toFixed(2) + ' kPa pO₂ (absolute ' + pAbs.toFixed(1) + ' kPa)');
     for(const [name, v] of Object.entries(kpa)){ const d = v - exp; lines.push(name + ': ' + v.toFixed(2) + ' kPa (' + sg(d, 2) + ')' + flag(d)); }
@@ -1066,10 +1084,14 @@ function parseLine(line){
     if(body == null) return {kind:'bad'};
     const p = body.split(',');
     if(p.length !== 3 && p.length !== 4) return {kind:'bad'};
-    const seq = Number(p[0]), ms = Number(p[1]), val = Number(p[2]);
-    if(!Number.isInteger(seq) || seq < 0 || !isFinite(ms) || !isFinite(val)) return {kind:'bad'};
+    // Protocol 3 (4 fields) allows an empty pressure field (sensor missing):
+    // val = NaN. Protocol 2 (3 fields) must always carry a pressure.
+    const seq = Number(p[0]), ms = Number(p[1]), val = p.length === 4 ? opt(p[2]) : Number(p[2]);
+    if(!Number.isInteger(seq) || seq < 0 || !isFinite(ms)) return {kind:'bad'};
+    if(!isFinite(val) && (p.length === 3 || p[2].trim() !== '')) return {kind:'bad'};  // missing (proto 2) or garbage pressure
     const mV = p.length === 4 ? opt(p[3]) : NaN;
     if(p.length === 4 && p[3].trim() !== '' && !isFinite(mV)) return {kind:'bad'};   // garbage in the mV field
+    if(p.length === 4 && !isFinite(val) && !isFinite(mV)) return {kind:'bad'};       // both empty: nothing in it
     return {kind:'data', seq, ms, val, mV};
   }
   if(line[0] === '@'){
@@ -1182,8 +1204,9 @@ function zeroNow(){
   const n = S.raw.length;
   if(!n){ msg('No data to zero yet.', 'err'); return; }
   const tmin = S.tPc[n-1] - 0.5; let sum = 0, c = 0;
-  for(let j = n-1; j >= 0 && S.tPc[j] > tmin; j--){ sum += S.raw[j]; c++; }
-  S.zeroPa = c ? sum / c : S.raw[n-1]; S.az = null; S.peak = -Infinity; S.min = Infinity;
+  for(let j = n-1; j >= 0 && S.tPc[j] > tmin; j--) if(isFinite(S.raw[j])){ sum += S.raw[j]; c++; }
+  if(!c){ msg('No pressure reading in the last 0.5 s, nothing to zero.', 'err'); return; }   // no pressure sensor
+  S.zeroPa = sum / c; S.az = null; S.peak = -Infinity; S.min = Infinity;
   msg('Zeroed (offset ' + S.zeroPa.toFixed(1) + ' Pa).', 'ok');
 }
 // Add an event marker at the current PC time (i.e. the moment the button or
@@ -1633,7 +1656,8 @@ function drawOverlay(c, w, h, tDraw){
   const i = idxAt(tDraw);
   // Only show a value if the newest sample at tDraw is less than 1 s old (otherwise "—").
   const fresh = i >= 0 && (tDraw - S.tPc[i]) < 1.0;
-  const val = fresh ? avgAtIdx(i, CFG.smoothMs) * f : null;
+  const avg = fresh ? avgAtIdx(i, CFG.smoothMs) : NaN;
+  const val = isFinite(avg) ? avg * f : null;                     // null = no recent pressure value (shown as a dash)
   // y where the next box on the left may start (below the pressure reading).
   let yNext = m;
 
@@ -1650,7 +1674,7 @@ function drawOverlay(c, w, h, tDraw){
     c.fillStyle = bg; rr(c, m, m, bw, bh, 8*u); c.fill();
     c.fillStyle = '#fff'; c.textBaseline = 'alphabetic'; c.textAlign = 'left';
     c.font = big; c.fillText(vs, m + 14*u, m + 70*u);
-    c.font = small; c.fillStyle = '#ffd23f'; c.fillText(CFG.dispUnit, m + 22*u + vw, m + 70*u);
+    c.font = small; c.fillStyle = PRESSURE_OV; c.fillText(CFG.dispUnit, m + 22*u + vw, m + 70*u);
     if(peak){ c.fillStyle = 'rgba(255,255,255,.8)'; c.fillText(peak, m + 14*u, m + 100*u); }
     yNext = m + bh + 10*u;
   }
@@ -1710,7 +1734,7 @@ function drawOverlay(c, w, h, tDraw){
     else{ const e = visibleExtent(t0, t1); yr = autoRange(e.mn, e.mx, YR, MIN_SPAN_PA * f, 0.12); }
     c.fillStyle = bg; rr(c, R.x, R.y, R.w, R.h, 8*u); c.fill();
     plotTrace(c, R, t0, t1, yr, {u, fs:15*u, radius:8*u, grid:'rgba(255,255,255,.16)', zero:'rgba(255,255,255,.55)',
-      text:'rgba(255,255,255,.8)', line:'#ffd23f', casing:'rgba(0,0,0,.55)', lw:2.6, marker:'#7fe3ff', dot:true});
+      text:'rgba(255,255,255,.8)', line:PRESSURE_OV, casing:'rgba(0,0,0,.55)', lw:2.6, marker:'#7fe3ff', dot:true});
     // Selected O2 signals in the same box, scales on the right.
     plotO2s(c, R, t0, t1, OY, {u, fs:15*u, radius:8*u, ov:true, lw:2.2, casing:'rgba(0,0,0,.55)', grid:'rgba(255,255,255,.16)'});
   }
@@ -1767,7 +1791,7 @@ function drawSession(){
   else{ const e = visibleExtent(t0, t1); yr = autoRange(e.mn, e.mx, YR2, MIN_SPAN_PA * f, 0.2); }
   const R = {x:0, y:0, w:cw, h:ch};
   plotTrace(sctx, R, t0, t1, yr, {u:dpr, fs:12*dpr, bg:'#fff', grid:'#e3e8eb', zero:'#8a98a3',
-    text:'#566670', line:'#0a6c74', lw:1.6, marker:'#b3541e', recs:true});
+    text:'#566670', line:PRESSURE_SS, lw:1.6, marker:'#b3541e', recs:true});
   plotO2s(sctx, R, t0, t1, OY2, {u:dpr, fs:12*dpr, ov:false, lw:1.4, grid:'#e3e8eb'});
 }
 
@@ -1992,7 +2016,7 @@ function refreshUI(){
   if(S.serialOpen){
     if(age >= 1.5) setPill('pillSensor','pillSensorTxt','warn','connected · no data');
     else if(!S.source) setPill('pillSensor','pillSensorTxt','warn','connected · waiting for status');
-    // Version 2 without its pressure sensor: O2 data only, no 50 Hz lines.
+    // Version 2 without its pressure sensor: O2 data only (the $ lines carry the cell, if any).
     else if(S.source === 'sensor' && S.dev && S.dev.p && S.dev.p !== 'ok') setPill('pillSensor','pillSensorTxt','warn','connected · O₂ only, pressure sensor ' + (S.dev.p === 'lost' ? 'lost' : 'not found'));
     else if(S.source === 'sensor') setPill('pillSensor','pillSensorTxt','ok','connected · ' + hz + lossTxt);
     else setPill('pillSensor','pillSensorTxt','warn','connected · ' + S.source + ' · ' + hz);
@@ -2012,7 +2036,8 @@ function refreshUI(){
   // numbers
   // Readouts below the video show the LATEST data (no video delay), unlike the overlay.
   const i = n - 1, fresh = i >= 0 && (now() - S.tPc[i]) < 1.0;
-  $('rdNow').textContent = fresh ? fmtSigned(avgAtIdx(i, CFG.smoothMs) * f, dec) : '—';
+  const avgNow = fresh ? avgAtIdx(i, CFG.smoothMs) : NaN;       // NaN when the samples carry no pressure
+  $('rdNow').textContent = isFinite(avgNow) ? fmtSigned(avgNow * f, dec) : '—';
   $('rdPeak').textContent = isFinite(S.peak) ? fmtSigned(S.peak * f, dec) : '—';
   $('rdMin').textContent = isFinite(S.min) ? fmtSigned(S.min * f, dec) : '—';
   $('zeroTxt').textContent = S.zeroPa.toFixed(1) + ' Pa';

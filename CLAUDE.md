@@ -97,8 +97,16 @@ Records the pressure in a small pressure vessel and shows it live over a camera 
     AllFlusher has the same driver). Comments added plus two fixes (#ERRO decoded via handleErrorAnswer; real 100 ms gap timeout in waitForResponse) that the user will copy back; otherwise keep the code in step
     with ParallelMixer/AllFlusher. The AllFlusher GitHub repo is not publicly readable.
   - Protocol 3: `$seq,ms,kPa,mV`, `@1,seq,text` (Hummingbird raw text), `@2,seq,…` (decoded FDO2).
-  - Firmware `src/esp32/main.cpp` = recorder **presschamber-2.0.0** (env `t_display_s3`): 50 Hz
-    slots, `$` lines only with a good ABP reading, `@` lines carry the newest slot's seq, FDO2
+  - Firmware `src/esp32/main.cpp` = recorder **presschamber-2.0.0** (env `t_display_s3`): **20 Hz**
+    slots (user: 50 Hz not needed; `rate=` follows SLOT_MS), `$` lines whenever the ABP or the cell
+    has a value, the other field EMPTY (e.g. `$101,5250,,0.320*31`; the page stores NaN pressure),
+    `-DCORE_DEBUG_LEVEL=0` keeps core `[E]` logs out of the stream, `# stats` and `# i2c0`
+    comment lines once per second (I2C error codes, longest read). 2026-12-13: bus 0 (ADS1115)
+    gave timeouts (code 5) that block ~50 ms each whatever `setTimeOut` says (5 ms made every
+    read fail): an unstable breadboard, the user is moving to veroboard. The user set bus 0 back
+    to 400 kHz and removed the immediate retry; ask before changing that.
+    Colours are the same on the display and in the page (`CH`, `PRESSURE_OV/SS`): pressure white,
+    O2 cell green, FDO2 orange-yellow #FFB400, Hummingbird yellow. `@` lines carry the newest slot's seq, FDO2
     `#MRAW` every 200 ms = **5 Hz** (user's choice; measured round trip 163-169 ms, ~120 ms of it the
     sensor's own measurement, so ~6 Hz is the FDO2's maximum; #BCST is no faster and writes flash), status line every 1 s with none/ok/lost states,
     I2C devices re-probed every 1 s (ping before read, so no `[E] Wire.cpp` noise in the stream).
